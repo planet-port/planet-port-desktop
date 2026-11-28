@@ -5,6 +5,10 @@
 //! # 架构红线
 //!
 //! - 默认路由(0.0.0.0/0、::/0)一律跳过,设备绝不劫持默认路由;
+//! - via 指向本成员自身地址的路由一律跳过(2026-11-29 mint 网关事故:
+//!   控制器为 ZT 网络下发 `10.139.x via 10.121.17.23`,该地址即网关
+//!   成员自己。其他成员装上正常经它转发,网关本机装上则「经自己转发」
+//!   自环黑洞,内核报 Destination Host Unreachable);
 //! - managed 路由一律安装:本模块不做「目标被其它接口占用则跳过」的跨实例
 //!   判断(该检测上移到 daemon 层做全局扫描),失败只告警不中断其余条目;
 //! - **不得压过本机直连路由**(2026-11-07 casaos 事故:G-Home 下发的
@@ -83,6 +87,25 @@ fn fmt_target(target: &IpNet) -> String {
     format!("{}/{}", target.addr, target.prefix)
 }
 
+/// via 是否为本成员在托管网卡上的自身地址。控制器把网关成员的地址填进
+/// via 下发时,对其他成员是正常网关路由,对网关本机则是自环黑洞(见模块
+/// 红线),唯一正确动作是跳过——本机访问该网段交给系统路由(网关自身
+/// 到各 VPN/内网的直连)。仅判 v4:托管 via 用 v6 的场景尚无实网案例,
+/// ifaddr 亦无按接口取 v6 的现成查询,待有案例再补。
+fn via_is_self(r: &ManagedRoute, own_if: &str) -> bool {
+    let Some(IpAddr::V4(via)) = r.via else { return false };
+    let hit = crate::ifaddr::local_v4_by_if()
+        .into_iter()
+        .any(|(name, ip)| name == own_if && ip == via);
+    if hit {
+        eprintln!(
+            "[routes] 跳过 {} via {}(via 是本成员自身地址,装上即自环黑洞)",
+            fmt_target(&r.target), via
+        );
+    }
+    hit
+}
+
 /// Windows 侧平台级过滤:v6 目标一律不装(理由见模块注释「不安装 v6 托管
 /// 路由」),与默认路由跳过同级的告警日志。
 #[cfg(windows)]
@@ -147,6 +170,7 @@ impl RouteApplier {
             .iter()
             .filter(|r| !is_default(&r.target))
             .filter(|r| !platform_skip(&r.target))
+            .filter(|r| !via_is_self(r, &self.if_name))
             .filter(|r| {
                 #[cfg(target_os = "macos")]
                 { !shadows_local_subnet(&r.target, &self.if_name) }

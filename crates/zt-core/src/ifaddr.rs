@@ -33,9 +33,10 @@ pub fn local_ipv4s() -> Vec<Ipv4Addr> {
     out
 }
 
-/// (接口名, IPv4) 对(排除回环),macOS 托管路由防护用:判定目标网段是否
-/// 覆盖其它接口上的本机地址。与 local_ipv4s 同源遍历,多取 ifa_name。
-#[cfg(target_os = "macos")]
+/// (接口名, IPv4) 对(排除回环),托管路由防护用:macOS 判定目标网段是否
+/// 覆盖其它接口上的本机地址,Linux/全平台判定 via 是否为本机自身地址。
+/// 与 local_ipv4s 同源遍历,多取 ifa_name。
+#[cfg(not(windows))]
 pub fn local_v4_by_if() -> Vec<(String, Ipv4Addr)> {
     let mut out = Vec::new();
     unsafe {
@@ -78,5 +79,23 @@ pub fn local_ipv4s() -> Vec<Ipv4Addr> {
     }
     out.sort_unstable();
     out.dedup();
+    out
+}
+
+/// Windows 版 (接口名, IPv4):GetAdaptersAddresses 封装,语义与 unix 的
+/// local_v4_by_if 一致(via_is_self 的网关成员判定需要按接口名比对)。
+#[cfg(windows)]
+pub fn local_v4_by_if() -> Vec<(String, Ipv4Addr)> {
+    let mut out = Vec::new();
+    if let Ok(it) = getifaddrs::getifaddrs() {
+        for ifa in it {
+            if ifa.flags.contains(getifaddrs::InterfaceFlags::LOOPBACK) {
+                continue;
+            }
+            if let std::net::IpAddr::V4(v4) = ifa.address {
+                out.push((ifa.name, v4));
+            }
+        }
+    }
     out
 }
