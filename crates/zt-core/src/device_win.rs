@@ -43,8 +43,6 @@ const READER_BACKOFF: Duration = Duration::from_millis(200);
 /// 适配器连续多少个巡检周期不健康才触发重建(3×10s=30s:给 enable 后
 /// 瞬态 Down 与服务启动期留余量,避免误重建)
 const DEAD_TICKS_TO_REBUILD: u32 = 3;
-/// wintun 适配器名前缀(便于实测时 netsh 查找;多网络并存按 nwid 区分)
-const ADAPTER_PREFIX: &str = "planet-port";
 
 /// 设备读出的待回喂核心的帧(方向:设备→核心)。
 #[derive(Debug, Clone)]
@@ -430,8 +428,9 @@ impl Drop for DevicePlane {
 /// wintun 同名复用会沿用旧 ring,重建必须先 teardown 再调本函数才能拿到新 ring)。
 fn build_adapter(cfg: &NetConfig, frame_tx: &FrameInTxSlot) -> io::Result<NetDevice> {
     let mtu = cfg.mtu.max(1280);
-    // wintun 同名适配器会复用 ring,多网络并存按 nwid 区分命名;需要管理员权限
-    let want_name = format!("{ADAPTER_PREFIX}{:016x}", cfg.nwid);
+    // wintun 同名适配器会复用 ring,多网络并存按 nwid 区分命名(格式与
+    // 历史版本一致,仅归拢到 zt-core 统一派生函数);需要管理员权限
+    let want_name = crate::device::iface_name_of(cfg.nwid);
     let dev = tun_rs::DeviceBuilder::new()
         .layer(tun_rs::Layer::L3)
         .name(&want_name)
