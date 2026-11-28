@@ -218,4 +218,13 @@ git add "$CRATE" Cargo.lock
 [ "$COMP" = gui ] && git add crates/gui/src-tauri/tauri.conf.json crates/gui/package.json
 git commit -m "chore(release): ${COMP} 开发版本占位 v$DEV" -m "发版后 dev 分支保持领先一个开发版本号，避免开发构建与已发布正式版同号。"
 
-echo "完成：$TAG 已提交并打 tag（附注），dev 占位 ${DEV} 。推送：git push --follow-tags"
+echo "完成：$TAG 已提交并打 tag（附注），dev 占位 ${DEV} 。"
+echo ""
+echo "推送（两条都必须执行）："
+echo "  git push --follow-tags"
+echo "  git push --ff-only origin ${TAG}^{commit}:main"
+echo ""
+echo "  第二条把 main 快进到本次发版提交：文档一行安装从 main 拉取"
+echo "  scripts/install.*，main 不跟上发版就会持续提供过期脚本"
+echo "  （2026-11-28 一行安装全平台 404 即此因）。非 ff 失败说明 main"
+echo "  出现了脱线提交，需先人工合并回归 dev 血缘再重推。"
