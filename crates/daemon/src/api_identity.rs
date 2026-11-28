@@ -339,19 +339,21 @@ pub async fn identity_import(
         Some("independent") => Some(IdentityMode::Independent),
         _ => None,
     };
-    let (prev_mode, prev_planet_ids): (IdentityMode, Vec<String>) = {
+    // 此处读到的只是 gate 前快照:stop_and_disable 最长 90s,期间并发的
+    // PUT /identity(identity_mode_set,同样持 runtime_gate)可在本请求取
+    // gate 前完成模式切换,快照随之过期。它只用于 needs_stopped 预判;
+    // 模式切换、planetIdentity=official 落盘、superseded 等写决策一律以
+    // 门闩内重读的 prev_mode 为准,过期快照不参与任何写决策。
+    let pre_gate_mode = {
         let reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        (
-            reg.identity_mode,
-            reg.planets.iter().filter_map(|e| e.last_node_id.clone()).collect(),
-        )
+        reg.identity_mode
     };
     // 只有会动身份/模式/planet 身份的写入才要求全部 planet stopped;
     // identityMatch 且无这些写入时,迁移段的 join 对运行中 planet 照常工作
-    let mode_will_change = want_mode.is_some_and(|m| m != prev_mode);
-    let planet_official_req = want_mode.unwrap_or(prev_mode) == IdentityMode::Independent
-        && body.get("planetIdentity").and_then(|v| v.as_str()) == Some("official");
-    let needs_stopped = !identity_match || mode_will_change || planet_official_req;
+    let needs_stopped = !identity_match
+        || want_mode.is_some_and(|m| m != pre_gate_mode)
+        || (want_mode.unwrap_or(pre_gate_mode) == IdentityMode::Independent
+            && body.get("planetIdentity").and_then(|v| v.as_str()) == Some("official"));
     // 3.5 运行态守卫:needs_stopped 时任何 planet 运行中都不允许导入
     // (尤其 --force 覆盖共享身份)——否则出现「实例用旧地址、列表显新
     // 地址」的分裂,先拒绝并指引逐个 stop。判定 = runtime_of(实际运行)
@@ -363,7 +365,29 @@ pub async fn identity_import(
     // 锁内只取 id/name/布尔即放,runtime_of 另锁 planets 表,不嵌套持锁;
     // 门闩内(含后续落盘)全程无 await。
     let _gate = st.runtime_gate.lock().await;
-    if needs_stopped {
+    // 门闩内权威快照:此刻已与并发 mode_set 串行化(mode_set 同样持
+    // gate),读到的模式不会再被并发改动。prev_mode/final_mode 及派生的
+    // mode_will_change、planet_official_req 全部基于此快照——若沿用 gate
+    // 前快照,响应里的 identityMode 会失真,planetIdentity=official 段更会
+    // 在模式已被并发切成共享后仍按独立模式覆写 planet dataDir 身份。
+    let (prev_mode, prev_planet_ids): (IdentityMode, Vec<String>) = {
+        let reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            reg.identity_mode,
+            reg.planets.iter().filter_map(|e| e.last_node_id.clone()).collect(),
+        )
+    };
+    // needs_stopped 需按权威快照重判:gate 前 prev=Shared、请求 mode=
+    // independent 且 planetIdentity=official 时,若窗口内被并发切成
+    // independent,planet_official_req 由 false 变 true——该写入要求全部
+    // planet stopped,运行态守卫必须补做,不能因 gate 前判过 false 而跳过;
+    // 反向翻转为 false 时守卫照做(多查一次运行态,只会更严不会漏)
+    let mode_will_change = want_mode.is_some_and(|m| m != prev_mode);
+    let planet_official_req = want_mode.unwrap_or(prev_mode) == IdentityMode::Independent
+        && body.get("planetIdentity").and_then(|v| v.as_str()) == Some("official");
+    let needs_stopped_in_gate =
+        !identity_match || mode_will_change || planet_official_req;
+    if needs_stopped || needs_stopped_in_gate {
         let all_planets: Vec<(String, bool, String)> = {
             let reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.planets
