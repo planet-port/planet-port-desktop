@@ -520,32 +520,20 @@ fn subnet_overlap(st: &AppState, pid: &str, nwid_u: u64) -> Option<(String, u64,
     None
 }
 
-pub async fn net_join(
-    State(st): State<AppState>,
-    Path(nwid): Path<String>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Result<Json<Value>, ApiErr> {
-    // 定位(registry 锁在 resolve_planet_entry 内短持)与运行时获取(planets
-    // 锁)分开:两锁不得嵌套。join 是明确的联网意图,目标未运行时自动拉起
-    // 再加入;禁用是用户的"别跑"意志,报错指引
-    let (pid, entry) = resolve_planet_entry(&st, q.get("planet").map(|s| s.as_str()))?;
-    if !entry.enabled {
-        return Err(err(
-            StatusCode::CONFLICT,
-            "planetDisabled",
-            &format!(
-                "planet \"{}\" is disabled; enable it first",
-                crate::api_planet::name_of(&entry)
-            ),
-            None,
-        ));
-    }
-    let nwid_u = parse_nwid(&nwid)?;
-    let key = format!("{nwid_u:016x}");
+/// join 核心(net_join REST 与 identity import 资产迁移共用):定位后的
+/// planet 上加入网络。调用方已完成 planet 定位与 enabled 校验。
+/// 返回 true = 幂等命中(已加入,未重复下发)。
+pub(crate) async fn join_on_planet(
+    st: &AppState,
+    pid: &str,
+    nwid_u: u64,
+) -> Result<bool, ApiErr> {
+    let nwid = format!("{nwid_u:016x}");
+    let key = nwid.clone();
     // 网段预检:相同网段仅允许一个激活。目标网络有全局网段快照(曾经连接,
     // 网段已知)且与其它激活网络精确重叠 → 409 拒绝,指引先断开对方;全新
     // 网络无快照可查,由 netconf 到达时的冲突自动断开兜底
-    if let Some(pair) = subnet_overlap(&st, &pid, nwid_u) {
+    if let Some(pair) = subnet_overlap(st, pid, nwid_u) {
         let (other_pid, other_nwid, subnet) = pair;
         let other_planet = st
             .net_cache
@@ -582,28 +570,35 @@ pub async fn net_join(
     // 运行时镜像与事件在 registry 锁外补(runtime_of 取 planets 锁,
     // 不得嵌套);planet 未运行时无镜像可插,start_planet 按 net_local 灌注
     if let Some(nl) = restored {
-        if let Some(rt) = runtime_of(&st, &pid) {
+        if let Some(rt) = runtime_of(st, pid) {
             rt.net_local
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entry(nwid_u)
                 .or_insert(nl);
         }
-        st.events.push(&pid, "networkConnected", &format!("restored {nwid} (via join)"));
+        st.events.push(pid, "networkConnected", &format!("restored {nwid} (via join)"));
     }
     // 未运行(running=false:leave 清空后的资源性停止等)→ 自动拉起;
     // running=true 但运行时缺失的残留(上次启动失败等)同样由幂等的
     // start_planet 纠正(其内部在门闩内重读 registry,禁用竞态不放行)
-    if !entry.running || runtime_of(&st, &pid).is_none() {
-        runtime::start_planet(&st, &pid)
+    let entry_running = st
+        .registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .planets
+        .iter()
+        .any(|e| e.id == pid && e.running);
+    if !entry_running || runtime_of(st, pid).is_none() {
+        runtime::start_planet(st, pid)
             .await
             .map_err(|m| err(StatusCode::INTERNAL_SERVER_ERROR, "startFailed", &m, None))?;
     }
-    let rt = not_running(&st, &pid)?;
+    let rt = not_running(st, pid)?;
     // 已加入 → 幂等成功(对齐 zerotier-cli:重复 join 不报错,批量脚本可重入)
     if rt.networks().iter().any(|c| c.nwid == nwid_u) {
         st.events.push(&rt.planet_id, "join", &format!("already joined {nwid} (idempotent)"));
-        return Ok(Json(json!({"result": "ok", "idempotent": true})));
+        return Ok(true);
     }
     // join 在驱动线程执行并等应答,放阻塞线程池
     let rt2 = Arc::clone(&rt);
@@ -635,7 +630,36 @@ pub async fn net_join(
         .entry(nwid_u)
         .or_insert_with(default_net_local);
     st.events.push(&rt.planet_id, "join", &format!("joined {nwid}"));
-    Ok(Json(json!({"result": "ok"})))
+    Ok(false)
+}
+
+pub async fn net_join(
+    State(st): State<AppState>,
+    Path(nwid): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, ApiErr> {
+    // 定位(registry 锁在 resolve_planet_entry 内短持)与运行时获取(planets
+    // 锁)分开:两锁不得嵌套。join 是明确的联网意图,目标未运行时自动拉起
+    // 再加入;禁用是用户的"别跑"意志,报错指引
+    let (pid, entry) = resolve_planet_entry(&st, q.get("planet").map(|s| s.as_str()))?;
+    if !entry.enabled {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "planetDisabled",
+            &format!(
+                "planet \"{}\" is disabled; enable it first",
+                crate::api_planet::name_of(&entry)
+            ),
+            None,
+        ));
+    }
+    let nwid_u = parse_nwid(&nwid)?;
+    let idem = join_on_planet(&st, &pid, nwid_u).await?;
+    Ok(Json(if idem {
+        json!({"result": "ok", "idempotent": true})
+    } else {
+        json!({"result": "ok"})
+    }))
 }
 
 /// 底层脱离与资源回收(leave/disconnect 共用收尾):核心已加入该网络时走
