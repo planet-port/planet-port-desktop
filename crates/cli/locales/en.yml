@@ -40,6 +40,18 @@
   cli.identity.planetKindCustom: custom planet
   cli.identity.planetRegistered: "the official client's current planet is already imported as \"%{name}\"; join your previous networks to restore membership without re-authorization"
   cli.identity.planetMissing: "the official client's current %{kind} (worldId %{worldId}) is not imported yet; run `planet-port planet add %{path}` first to restore previous networks"
+  cli.identity.oldDaemonNoMigrate: "daemon is too old to support asset migration; only the identity was imported. Upgrade planet-portd and re-run identity import to complete the migration"
+  cli.identity.migratePreview: "Official client assets to migrate: networks %{networks} / moons %{moons}"
+  cli.identity.migrateNone: "No migratable assets in the official client directory (no planet file)"
+  cli.identity.migratePlanetRegistered: "Registered official planet %{name}; previous networks will be restored along with the migration"
+  cli.identity.migratePlanetReused: "Official planet already registered (%{name}); networks migrate onto it"
+  cli.identity.migrateJoined: "Network %{nwid} joined, connection restored"
+  cli.identity.migrateAlready: "Network %{nwid} was already joined"
+  cli.identity.migrateFailed: "Failed to migrate network %{nwid}: %{result}"
+  cli.identity.migrateMoonImported: "moon %{moonId} imported"
+  cli.identity.migrateMoonAlready: "moon %{moonId} already in the list"
+  cli.identity.migrateMoonFailed: "Failed to import moon %{moonId}: %{result}"
+  cli.identity.migrateAuthHint: "If a network does not come online, authorize this node in its controller (e.g. ztnet / ZeroTier Central); authorization is per network"
 
   cli.service.needRoot: "This operation requires root; re-run with sudo"
   cli.service.exeNotFound: "Failed to locate the current executable: %{e}"

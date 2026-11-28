@@ -44,6 +44,18 @@
   cli.identity.planetKindCustom: 自定义 planet
   cli.identity.planetRegistered: "官方客户端当前 planet 已导入为 %{name};原已加入的网络直接 join 即可恢复,无需重新授权"
   cli.identity.planetMissing: "官方客户端当前 %{kind}(worldId %{worldId})尚未导入;恢复原网络请先执行: planet-port planet add %{path}"
+  cli.identity.oldDaemonNoMigrate: "daemon 版本过旧不支持资产迁移,本次仅导入身份;升级 planet-portd 后重跑 identity import 可补齐"
+  cli.identity.migratePreview: "将迁移官方客户端资产: 网络 %{networks} / moons %{moons}"
+  cli.identity.migrateNone: "官方客户端目录无可迁移资产(无 planet 文件)"
+  cli.identity.migratePlanetRegistered: "已登记官方 planet %{name},原有网络随迁移自动恢复"
+  cli.identity.migratePlanetReused: "官方 planet 已登记(%{name}),网络迁移到该 planet"
+  cli.identity.migrateJoined: "网络 %{nwid} 已 join,恢复连接"
+  cli.identity.migrateAlready: "网络 %{nwid} 此前已 join"
+  cli.identity.migrateFailed: "网络 %{nwid} 迁移失败: %{result}"
+  cli.identity.migrateMoonImported: "moon %{moonId} 已导入"
+  cli.identity.migrateMoonAlready: "moon %{moonId} 已在清单"
+  cli.identity.migrateMoonFailed: "moon %{moonId} 导入失败: %{result}"
+  cli.identity.migrateAuthHint: "若网络未上线,请到控制器(如 ztnet / ZeroTier Central)放行本节点(授权按网络进行)"
 
   # ---- service 子命令 ----
   cli.service.needRoot: "该操作需要 root 权限,请加 sudo 重新运行"

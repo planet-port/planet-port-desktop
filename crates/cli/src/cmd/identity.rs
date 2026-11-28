@@ -149,6 +149,10 @@ fn import(
             rust_i18n::t!("cli.identity.needNewDaemon").to_string(),
         ));
     }
+    // 旧 daemon 无 migrate 字段:仅身份导入可用,如实警告不阻断
+    if pre.get("migrate").is_none() {
+        eprintln!("{}", rust_i18n::t!("cli.identity.oldDaemonNoMigrate"));
+    }
     let interactive = std::io::stdin().is_terminal() && !json;
     let official_node = pre["nodeId"].as_str().unwrap_or("-").to_string();
     // 2. 覆盖确认:已有全局身份且未 --force,交互下确认(回车=不继续)
@@ -213,6 +217,23 @@ fn import(
                     _ => println!("{}", rust_i18n::t!("cli.identity.invalidChoice", input = ans)),
                 }
             }
+        }
+    }
+    {
+        let nets: Vec<String> = pre["migrate"]["networks"].as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let moons: Vec<String> = pre["migrate"]["moons"].as_array()
+            .map(|a| a.iter().filter_map(|v| v["moonId"].as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        if pre["officialPlanet"].is_object() && (nets.is_empty() && moons.is_empty()) {
+            println!("{}", rust_i18n::t!("cli.identity.migrateNone"));
+        } else if !nets.is_empty() || !moons.is_empty() {
+            println!("{}", rust_i18n::t!(
+                "cli.identity.migratePreview",
+                networks = nets.join(", "),
+                moons = moons.join(", ")
+            ));
         }
     }
     // 5. 正式导入(长超时:daemon 停禁官方服务最长 90s)
@@ -300,6 +321,44 @@ fn import(
             "{}",
             rust_i18n::t!("cli.identity.supersededHint", ids = superseded.join(", "))
         );
+    }
+    // 迁移回执:逐项报告 planet/网络/moons 结果(旧 daemon 无此段则跳过)
+    if let Some(m) = resp["migrate"].as_object() {
+        match m["planet"]["action"].as_str() {
+            Some("registered") => println!("{}", rust_i18n::t!(
+                "cli.identity.migratePlanetRegistered",
+                name = m["planet"]["name"].as_str().unwrap_or("-")
+            )),
+            Some("reused") => println!("{}", rust_i18n::t!(
+                "cli.identity.migratePlanetReused",
+                name = m["planet"]["name"].as_str().unwrap_or(
+                    m["planet"]["id"].as_str().unwrap_or("-"))
+            )),
+            _ => {}
+        }
+        for n in m["networks"].as_array().into_iter().flatten() {
+            let nwid = n["nwid"].as_str().unwrap_or("-");
+            match n["result"].as_str().unwrap_or("") {
+                "joined" => println!("{}", rust_i18n::t!("cli.identity.migrateJoined", nwid = nwid)),
+                "already" => println!("{}", rust_i18n::t!("cli.identity.migrateAlready", nwid = nwid)),
+                other => println!("{}", rust_i18n::t!(
+                    "cli.identity.migrateFailed", nwid = nwid, result = other)),
+            }
+        }
+        for mo in m["moons"].as_array().into_iter().flatten() {
+            let mid = mo["moonId"].as_str()
+                .or_else(|| mo["file"].as_str())
+                .unwrap_or("-");
+            match mo["result"].as_str().unwrap_or("") {
+                "imported" => println!("{}", rust_i18n::t!("cli.identity.migrateMoonImported", moonId = mid)),
+                "already" => println!("{}", rust_i18n::t!("cli.identity.migrateMoonAlready", moonId = mid)),
+                other => println!("{}", rust_i18n::t!(
+                    "cli.identity.migrateMoonFailed", moonId = mid, result = other)),
+            }
+        }
+        if m["networks"].as_array().is_some_and(|a| !a.is_empty()) {
+            println!("{}", rust_i18n::t!("cli.identity.migrateAuthHint"));
+        }
     }
     Ok(())
 }
