@@ -49,6 +49,8 @@
   cli.identity.migrateNone: "官方客户端目录无可迁移资产(无 planet 文件)"
   cli.identity.migratePlanetRegistered: "已登记官方 planet %{name},原有网络随迁移自动恢复"
   cli.identity.migratePlanetReused: "官方 planet 已登记(%{name}),网络迁移到该 planet"
+  cli.identity.migratePlanetFailed: "官方 planet 迁移未执行(%{name}),身份导入不受影响"
+  cli.identity.migratePlanetNone: "官方客户端目录无 planet 文件,无可恢复的网络"
   cli.identity.migrateJoined: "网络 %{nwid} 已 join,恢复连接"
   cli.identity.migrateAlready: "网络 %{nwid} 此前已 join"
   cli.identity.migrateFailed: "网络 %{nwid} 迁移失败: %{result}"

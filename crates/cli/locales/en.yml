@@ -45,6 +45,8 @@
   cli.identity.migrateNone: "No migratable assets in the official client directory (no planet file)"
   cli.identity.migratePlanetRegistered: "Registered official planet %{name}; previous networks will be restored along with the migration"
   cli.identity.migratePlanetReused: "Official planet already registered (%{name}); networks migrate onto it"
+  cli.identity.migratePlanetFailed: "Official planet migration was not performed (%{name}); identity import is unaffected"
+  cli.identity.migratePlanetNone: "No planet file in the official client directory; nothing to restore"
   cli.identity.migrateJoined: "Network %{nwid} joined, connection restored"
   cli.identity.migrateAlready: "Network %{nwid} was already joined"
   cli.identity.migrateFailed: "Failed to migrate network %{nwid}: %{result}"

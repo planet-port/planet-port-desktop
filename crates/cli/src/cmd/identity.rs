@@ -155,10 +155,14 @@ fn import(
     }
     let interactive = std::io::stdin().is_terminal() && !json;
     let official_node = pre["nodeId"].as_str().unwrap_or("-").to_string();
-    // 2. 覆盖确认:已有全局身份且未 --force,交互下确认(回车=不继续)
+    // 2. 覆盖确认:已有全局身份且未 --force,交互下确认(回车=不继续)。
+    //    daemon 判定全局身份与官方一致(identityMatch)时无需覆盖确认,
+    //    存量主机重复导入不再被挡
     let mut force = force;
+    let identity_match = pre["identityMatch"].as_bool().unwrap_or(false);
     if !force
         && pre["globalIdentity"]["exists"].as_bool() == Some(true)
+        && !identity_match
     {
         let old = pre["globalIdentity"]["nodeId"].as_str().unwrap_or("-");
         if !interactive {
@@ -274,17 +278,24 @@ fn import(
             .and_then(|v| v.as_u64())
             .unwrap_or(0)
             .to_string();
-        let kind = if p.get("official").and_then(|v| v.as_bool()).unwrap_or(false) {
-            rust_i18n::t!("cli.identity.planetKindOfficial").to_string()
-        } else {
-            rust_i18n::t!("cli.identity.planetKindCustom").to_string()
-        };
+        // 迁移段已登记/复用 planet 时不再打 planetMissing:回执的
+        // registeredName 是 daemon 在迁移前算的,首次全量导入会两者并存,
+        // 照 planetMissing 指引去 planet add 会撞 409
+        let migrated = matches!(
+            resp["migrate"]["planet"]["action"].as_str(),
+            Some("registered") | Some("reused")
+        );
         match p.get("registeredName").and_then(|v| v.as_str()) {
             Some(name) => println!(
                 "{}",
                 rust_i18n::t!("cli.identity.planetRegistered", name = name)
             ),
-            None => {
+            None if !migrated => {
+                let kind = if p.get("official").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    rust_i18n::t!("cli.identity.planetKindOfficial").to_string()
+                } else {
+                    rust_i18n::t!("cli.identity.planetKindCustom").to_string()
+                };
                 let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("-");
                 println!(
                     "{}",
@@ -296,6 +307,7 @@ fn import(
                     )
                 );
             }
+            _ => {}
         }
     }
     // 模式切换结果提示(用户显式选择的落地回执)
@@ -334,6 +346,12 @@ fn import(
                 name = m["planet"]["name"].as_str().unwrap_or(
                     m["planet"]["id"].as_str().unwrap_or("-"))
             )),
+            Some("failed") => println!("{}", rust_i18n::t!(
+                "cli.identity.migratePlanetFailed",
+                name = m["planet"]["name"].as_str().unwrap_or(
+                    m["planet"]["reason"].as_str().unwrap_or("-"))
+            )),
+            Some("none") => println!("{}", rust_i18n::t!("cli.identity.migratePlanetNone")),
             _ => {}
         }
         for n in m["networks"].as_array().into_iter().flatten() {
