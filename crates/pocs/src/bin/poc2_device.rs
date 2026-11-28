@@ -132,6 +132,7 @@ fn main() {
             bind_port: args.port,
             identity_dir: None,
             tcp_fallback_relay: None,
+            udp_alive_sources: Vec::new(),
         },
         DeviceSink {
             plane: Arc::clone(&plane),

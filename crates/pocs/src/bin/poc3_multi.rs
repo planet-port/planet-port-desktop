@@ -215,6 +215,7 @@ fn spawn_node(
             bind_port: port,
             identity_dir: None,
             tcp_fallback_relay: None,
+            udp_alive_sources: Vec::new(),
         },
         sink,
     )

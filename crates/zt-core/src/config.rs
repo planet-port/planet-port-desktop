@@ -25,6 +25,11 @@ pub struct NodeParams {
     /// relay 须部署官方 tcp-proxy(非 zerotier-one 根本身,根的 TCP 9993
     /// 是本地控制面)——见 docs/deploy-tcp-proxy.md
     pub tcp_fallback_relay: Option<String>,
+    /// UDP 存活判定认定的合法来源(planet roots)。TCP 兜底触发/回退只认
+    /// 这些来源的直包:出向打洞后互联网扫描噪声会持续命中 NAT 映射到达
+    /// 本机套接字,任意 global 包都刷新计时的旧判定会让兜底永不触发
+    /// (gozi84 实测 ~0.8 包/秒噪声)。空 = 退回旧行为(任意 global IPv4)
+    pub udp_alive_sources: Vec<SocketAddr>,
 }
 
 /// 上层接收 Node 事件/网络配置/虚拟网帧的出口(Task 3 起由驱动线程转发)。

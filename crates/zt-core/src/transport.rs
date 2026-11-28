@@ -57,6 +57,17 @@ pub fn is_global_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_unspecified())
 }
 
+/// UDP 存活判定:该来源的直包是否计入 TCP 触发计时。
+/// roots 列表非空时只认 roots 出包——出向打洞后互联网扫描噪声会持续命中
+/// NAT 映射到达本机套接字,任意 global 包都计时会让 TCP 兜底永不触发;
+/// 空列表退回旧行为(任意 global IPv4)。
+pub fn is_udp_alive_source(sources: &[SocketAddr], from: &SocketAddr) -> bool {
+    if sources.is_empty() {
+        return matches!(from, SocketAddr::V4(v4) if is_global_ipv4(*v4.ip()));
+    }
+    sources.contains(from)
+}
+
 /// 随机选绑副口:20000+rand%45500 起,bind 失败 +1 顺试,上限 1000 次。
 /// 返回已绑定的 socket(阻塞/非阻塞设置由调用方平台分支处理)。
 pub fn bind_secondary(mut rng: impl FnMut() -> u32) -> Option<UdpSocket> {

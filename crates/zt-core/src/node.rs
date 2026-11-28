@@ -229,8 +229,11 @@ struct Inner {
     // 主开关 running=false 也能停它,shutdown 无需额外清理
     #[cfg(windows)]
     pub(crate) sec_reader_running: Option<Arc<AtomicBool>>,
-    /// 最近一次收到 global IPv4 直包的时刻(TCP 触发计时;驱动线程写)
+    /// 最近一次收到 roots 直包的时刻(TCP 触发计时;驱动线程写)。
+    /// 仅 roots 来源刷新:互联网噪声不应计入 UDP 存活判定
     pub(crate) last_global_rx_ms: AtomicI64,
+    /// UDP 存活判定合法来源(planet roots;空=任意 global IPv4,旧行为)
+    pub(crate) udp_alive_sources: Vec<SocketAddr>,
     /// TCP 兜底 relay 地址(None=未配置,状态机停在 Disabled)
     pub(crate) relay: Option<SocketAddr>,
     /// TCP 隧道状态机(仅驱动线程读写;对外经 transport_pub 快照)
@@ -467,6 +470,7 @@ impl NodeHandle {
             #[cfg(windows)]
             sec_reader_running: None,
             last_global_rx_ms: AtomicI64::new(0),
+            udp_alive_sources: params.udp_alive_sources,
             relay,
             tcp_state: tcp_state_init,
             tcp_cmd_tx,
@@ -1237,11 +1241,10 @@ unsafe fn run_driver(mut d: Driver) {
                 loop {
                     match inner.udp.recv_from(&mut buf) {
                         Ok((len, from)) if len > 0 => {
-                            // global IPv4 直收计时(通道 tick 判 TCP 隧道触发/回退用)
-                            if let SocketAddr::V4(v4) = from {
-                                if transport::is_global_ipv4(*v4.ip()) {
-                                    inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
-                                }
+                            // UDP 存活计时(通道 tick 判 TCP 隧道触发/回退用):
+                            // 只认 roots 来源,互联网噪声不刷新
+                            if transport::is_udp_alive_source(&inner.udp_alive_sources, &from) {
+                                inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
                             }
                             let sa = sa::to_sockaddr_storage(&from, None);
                             let mut dl: i64 = 0;
@@ -1271,11 +1274,9 @@ unsafe fn run_driver(mut d: Driver) {
                 while let Some(s) = inner.secondary.as_ref() {
                     match s.recv_from(&mut buf) {
                         Ok((len, from)) if len > 0 => {
-                            // global IPv4 直收计时(与主口同款)
-                            if let SocketAddr::V4(v4) = from {
-                                if transport::is_global_ipv4(*v4.ip()) {
-                                    inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
-                                }
+                            // UDP 存活计时(与主口同款,只认 roots 来源)
+                            if transport::is_udp_alive_source(&inner.udp_alive_sources, &from) {
+                                inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
                             }
                             let sa = sa::to_sockaddr_storage(&from, None);
                             let mut dl: i64 = 0;
@@ -1337,11 +1338,10 @@ unsafe fn run_driver(mut d: Driver) {
                 if pkt.is_empty() {
                     continue;
                 }
-                // global IPv4 直收计时(主/副口同款,通道 tick 判 TCP 触发/回退用)
-                if let SocketAddr::V4(v4) = from {
-                    if transport::is_global_ipv4(*v4.ip()) {
-                        inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
-                    }
+                // UDP 存活计时(主/副口同款,通道 tick 判 TCP 触发/回退用):
+                // 只认 roots 来源,互联网噪声不刷新
+                if transport::is_udp_alive_source(&inner.udp_alive_sources, &from) {
+                    inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
                 }
                 let sa = sa::to_sockaddr_storage(&from, None);
                 let mut dl: i64 = 0;

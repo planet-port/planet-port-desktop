@@ -657,6 +657,12 @@ pub async fn start_planet(state: &AppState, id: &str) -> Result<(), String> {
         },
         // TCP 兜底 relay:registry 配置面(Task 4 的 PATCH/set-relay)→ 启动装配
         tcp_fallback_relay: entry.tcp_fallback_relay.clone(),
+        // UDP 存活判定只认 planet roots:防互联网噪声压制 TCP 兜底触发
+        udp_alive_sources: entry
+            .roots
+            .iter()
+            .filter_map(|r| r.parse().ok())
+            .collect(),
     };
     // start 含首次 processBackgroundTasks(阻塞),放阻塞线程池
     let node = tokio::task::spawn_blocking(move || {
