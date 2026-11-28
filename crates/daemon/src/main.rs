@@ -10,6 +10,7 @@ mod api_planet;
 mod cleanup;
 mod dns;
 mod events;
+mod identity_migrate;
 mod migrate;
 mod registry;
 mod runtime;
