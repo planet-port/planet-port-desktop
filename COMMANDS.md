@@ -168,7 +168,7 @@ zerotier-one 并存时,导入官方身份可让两套客户端共用同一节点
 | 命令 | 说明 |
 |---|---|
 | `identity`(缺省)/ `identity list` | 当前身份模式与身份清单:全局身份节点地址,各 planet 的 node id 与 running/stopped 状态;`-j` 输出完整 IdentityOverview |
-| `identity import [--path <file\|dir>] [--force] [--mode shared\|independent] [--planet-identity official\|keep]` | 导入官方 ZeroTier 身份(`identity.secret` 或其所在目录)为全局身份;`--path` 省略时自动探测。执行前先调 **只读预检**(`/identity/import/preflight`)拿导入决策事实——旧版 daemon 无此路由回 404,CLI 据此报**版本错配**(需升级 daemon),不会误触发正式导入;已有全局身份时须 `--force`(交互下确认,回车=不继续,非交互报用法错);`--mode` 未指定时交互二选一,**非交互必填**否则退出码 2;`--mode independent` 且登记中存在与官方身份同源的 planet 时,`--planet-identity` 决定该 planet 用官方身份还是保留自有身份(缺省保留,交互下询问)。导入成功后依次提示:官方服务处置结果、官方客户端当前 planet 的登记/缺失指引、模式切换结果、planet 身份替换回执(independent 下该 planet 换用官方身份时,下次运行生效)、被取代 node id 在控制器侧的成员记录清理指引 |
+| `identity import [--path <file\|dir>] [--force] [--mode shared\|independent] [--planet-identity official\|keep]` | 导入官方 ZeroTier 身份为全局身份,并**默认完整迁移资产**:登记官方在用的 planet(官方默认名 `official`,自定义名 `official-<worldId>`)、逐网络 join 恢复连接(不拷贝 conf 缓存,成员资格真源为身份 + 控制器)、导入 moons;单项失败不阻塞,回执逐项报告。preflight 返回 `identityMatch`(全局身份已与官方一致)与资产清单——一致时跳过身份覆写(`--force` 不再必需),存量主机重跑即补齐迁移。其余 `--path`/`--force`/`--mode`/`--planet-identity` 语义不变。 |
 | `identity use <shared\|independent>` | 切换全局身份模式(shared = 各 planet 复用导入身份,运行地址会变;independent = 各 planet 身份保持不变);切换被 409 拒绝时如实报错,不做任何变更 |
 
 ### 安装
