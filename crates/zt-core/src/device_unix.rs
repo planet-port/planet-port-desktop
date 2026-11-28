@@ -267,12 +267,15 @@ impl DevicePlane {
         ensure_feth_max_mtu()?;
         // MAC 必须等于核心分配的虚拟网 MAC,否则内核 ARP/交换行为与核心不一致
         let mac = mac_bytes(cfg.mac);
-        // 设备名不指定:内核 SIOCIFCREATE 自动取空闲 feth 单元号,与本机官方
-        // zerotier-one 的 feth194/345/1986/2527/4684 天然不冲突;Drop 自动销毁。
+        // 设备名按 nwid 后 8 位 hex 确定派生(macOS feth…/其余 pp…),启停
+        // 重启不变;目标名被占用(如与官方 zerotier-one 的 feth 撞上)时不
+        // 静默复用——macOS SIOCIFCREATE 对已存在名会容忍复用——回退内核
+        // 自动取名并告警,实际名由下方 dev.name() 读回,链路照常。
         // L2(feth)下 tun-rs 强制 associate_route=false,路由全部由本模块管理;
         // Linux(TAP)本身不自动挂路由,无需该调用
+        let want = crate::device::iface_name_of(cfg.nwid);
         #[cfg(target_os = "macos")]
-        let b = tun_rs::DeviceBuilder::new()
+        let mut b = tun_rs::DeviceBuilder::new()
             .layer(tun_rs::Layer::L2)
             .mtu(mtu)
             .mac_addr(mac)
@@ -281,11 +284,19 @@ impl DevicePlane {
                 o.associate_route(false);
             });
         #[cfg(not(target_os = "macos"))]
-        let b = tun_rs::DeviceBuilder::new()
+        let mut b = tun_rs::DeviceBuilder::new()
             .layer(tun_rs::Layer::L2)
             .mtu(mtu)
             .mac_addr(mac)
             .enable(true);
+        if crate::device::iface_exists(&want) {
+            eprintln!(
+                "[device] {:016x} 目标设备名 {want} 已被占用,回退内核自动取名",
+                cfg.nwid
+            );
+        } else {
+            b = b.name(&want);
+        }
         let dev = b.build_sync()?;
         let name = dev.name()?;
         let if_index = dev.if_index().map_err(|e| {

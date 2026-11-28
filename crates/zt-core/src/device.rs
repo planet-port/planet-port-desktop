@@ -15,3 +15,26 @@ mod device_unix;
 pub use device_win::*;
 #[cfg(not(windows))]
 pub use device_unix::*;
+
+/// 网络设备名按 nwid 确定派生,启停/重启不变,供防火墙规则与排障按名
+/// 引用:后缀统一取 nwid 后 8 位 hex(16 位全段放不进 unix IFNAMSIZ);
+/// 前缀 macOS feth(tun-rs 强制)/ Linux pp(与官方 zt 系隔离)/
+/// Windows planet-port(维持既有格式,仅归拢到本函数)。
+pub fn iface_name_of(nwid: u64) -> String {
+    let hex = format!("{nwid:016x}");
+    if cfg!(target_os = "macos") {
+        format!("feth{}", &hex[8..])
+    } else if cfg!(target_os = "windows") {
+        format!("planet-port{hex}")
+    } else {
+        format!("pp{}", &hex[8..])
+    }
+}
+
+/// 目标设备名当前是否已被占用(unix 用 if_nametoindex;探测是确定性
+/// 命名的撞名兜底前提——macOS SIOCIFCREATE 对已存在名会静默复用)
+#[cfg(not(windows))]
+pub(crate) fn iface_exists(name: &str) -> bool {
+    // SAFETY: if_nametoindex 只读内核接口表,指针在调用期间有效
+    unsafe { libc::if_nametoindex(name.as_ptr().cast()) != 0 }
+}
