@@ -64,6 +64,24 @@ impl StateStore {
         }
     }
 
+    /// peers.d 里缓存的全部对端地址(文件名 10 位十六进制 = 40 位 ZT 地址)。
+    /// 供启动时主动 contact:核心对缓存 peer 是懒加载(有流量才 getPeer 装载
+    /// 并 HELLO 历史端点),重启方主动触碰可立即教会幸存方自己的新映射,
+    /// 不用等幸存方旧路径过期(243s)后重新 WHOIS。枚举失败返回空(非致命)。
+    pub fn cached_peer_addrs(&self) -> Vec<u64> {
+        let dir = self.world_dir.join("peers.d");
+        let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
+        entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let stem = e.file_name().into_string().ok()?;
+                let stem = stem.strip_suffix(".peer")?;
+                u64::from_str_radix(stem, 16).ok()
+            })
+            .filter(|&a| a != 0)
+            .collect()
+    }
+
     /// 返回字节数;未找到 -1;IO 错误 -2。buffer 为 NULL 时仅探测大小。
     ///
     /// # Safety
@@ -104,6 +122,17 @@ impl StateStore {
             return -1;
         }
         let bytes = unsafe { std::slice::from_raw_parts(data, len as usize) };
+        // peer 记录做端点合并(见 merge_peer_record):核心在链路死亡时刻的
+        // 保存只带 0 条路径,直接落盘会把上一次的好端点抹掉,重启后启动
+        // contact 就无端点可试,只能等幸存方 243s 路径过期后重新 WHOIS
+        let bytes_owned;
+        let bytes = if obj == zt_obj::Peer {
+            let old = fs::read(&f).unwrap_or_default();
+            bytes_owned = merge_peer_record(&old, bytes);
+            bytes_owned.as_slice()
+        } else {
+            bytes
+        };
         if let Some(p) = f.parent() {
             let _ = fs::create_dir_all(p);
         }
@@ -129,5 +158,86 @@ impl StateStore {
 
 /// 把 C 枚举收敛为 store 内部对象种类(node.rs 的 glue 里做数值映射)。
 #[allow(non_camel_case_types)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum zt_obj { IdentityPublic, IdentitySecret, PlanetGet, PlanetPut, Moon, Peer, NetworkConfig }
+
+// ===== peer 缓存端点合并 =====
+//
+// 核心 serializeForCache 只写「当前」路径:链路死亡时刻的保存(关停析构、
+// 周期任务逐出死 peer)带着 0 条路径,直接落盘会把上一次的好端点抹掉。
+// 端点一旦丢,重启后的启动 contact 无端点可试,全网恢复退回「幸存方
+// 243s 路径过期 + WHOIS」的分钟级等待。故 put(Peer) 时做端点并集,
+// 让端点知识只增不丢(有界)。
+
+/// peer 缓存记录固定头长:版本标记 1 + identity(address 5 + 类型 1 + 公钥
+/// 64 + 私钥长度 1 = 71)+ 协议/版本 4×u16 = 80;随后 u16 路径数与变长路径段。
+/// 与核心 Peer::serializeForCache / Identity::serialize / InetAddress::serialize
+/// 的格式逐字节对齐
+const PEER_HEAD_LEN: usize = 80;
+/// 合并保留的路径上限:真实 peer 同时 1-4 条,历史端点只作重启试探用,
+/// 8 条足够覆盖 NAT 端点多样性,又不让陈旧端点无限堆积
+const PEER_MERGE_PATH_CAP: usize = 8;
+
+/// 单条 InetAddress 序列化段长度;None = 记录损坏。类型字节:0(空段 1 字节)、
+/// 0x01/0x02(保留地址,7)、0x04(v4,7)、0x06(v6,19)、0x03(变长,3+u16)
+fn peer_path_len(b: &[u8]) -> Option<usize> {
+    match *b.first()? {
+        0 => Some(1),
+        0x01 | 0x02 | 0x04 if b.len() >= 7 => Some(7),
+        0x06 if b.len() >= 19 => Some(19),
+        0x03 if b.len() >= 3 => {
+            let l = u16::from_be_bytes([b[1], b[2]]) as usize + 3;
+            (b.len() >= l).then_some(l)
+        }
+        _ => None,
+    }
+}
+
+/// 拆出(固定头, 各路径字节段);头不含路径数 u16,重打包时另写。
+/// None = 记录损坏
+fn split_peer_paths(rec: &[u8]) -> Option<(&[u8], Vec<&[u8]>)> {
+    if rec.len() < PEER_HEAD_LEN + 2 || rec[0] != 2 {
+        return None;
+    }
+    let n = u16::from_be_bytes([rec[PEER_HEAD_LEN], rec[PEER_HEAD_LEN + 1]]) as usize;
+    let mut paths = Vec::with_capacity(n);
+    let mut p = PEER_HEAD_LEN + 2;
+    for _ in 0..n {
+        let l = peer_path_len(rec.get(p..)?)?;
+        paths.push(rec.get(p..p + l)?);
+        p += l;
+    }
+    (p == rec.len()).then_some((&rec[..PEER_HEAD_LEN], paths))
+}
+
+/// 端点并集:incoming(本次保存,最新)在前,旧文件里没有的端点补后,
+/// 截到上限后重打包。任一侧解析失败按 incoming 原样返回(fail-open,
+/// 不因合并逻辑阻断核心的正常落盘)
+fn merge_peer_record(old: &[u8], incoming: &[u8]) -> Vec<u8> {
+    let Some((head, new_paths)) = split_peer_paths(incoming) else {
+        return incoming.to_vec();
+    };
+    let old_paths = match split_peer_paths(old) {
+        Some((_, ps)) => ps,
+        None => Vec::new(),
+    };
+    let mut merged: Vec<&[u8]> = new_paths.clone();
+    for p in old_paths {
+        if merged.len() >= PEER_MERGE_PATH_CAP {
+            break;
+        }
+        if !merged.contains(&p) {
+            merged.push(p);
+        }
+    }
+    if merged.len() == new_paths.len() {
+        return incoming.to_vec();
+    }
+    let mut out = Vec::with_capacity(PEER_HEAD_LEN + 2 + merged.iter().map(|p| p.len()).sum::<usize>());
+    out.extend_from_slice(head);
+    out.extend_from_slice(&(merged.len() as u16).to_be_bytes());
+    for p in merged {
+        out.extend_from_slice(p);
+    }
+    out
+}

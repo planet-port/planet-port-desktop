@@ -22,6 +22,13 @@ fn main() {
         .cpp(true)
         .std("c++17")
         .define("ZT_NO_PEER_METRICS", None)
+        // SDK 形态编译:唯一实质差异是 ZT_PEER_ACTIVITY_TIMEOUT 500s→30s。
+        // 我们是嵌入式 SDK(自驱动后台任务),peer 死亡后 500s 才逐出会让
+        // 「已知但无路径」的 peer 成黑洞——对端重启后要等 8 分钟才重新
+        // WHOIS;30s(官方移动 SDK 同款语义)让死 peer 及时落缓存(端点
+        // 由 state.rs 的合并逻辑保住)后被逐出,后续流量立即走缓存 HELLO
+        // +WHOIS 双路重发现
+        .define("ZT_SDK", None)
         // Windows:windows.h 的 min/max 宏与核心源码 std::min/std::max 冲突
         // (官方 Windows 工程同款处理);非 Windows 平台该宏无引用、零影响
         .define("NOMINMAX", None)

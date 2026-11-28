@@ -86,6 +86,11 @@ const WAKE_MAX_MS: i64 = 500;
 #[cfg(windows)]
 const UDP_READ_TIMEOUT_MS: u64 = 50;
 
+/// 启动 contact 探针的 USER_MESSAGE typeId("ztprobe")。核心对该 verb 的接收
+/// 处理只调 peer->received() 并上抛事件(未知 typeId 被本层 on_event 忽略),
+/// 无副作用;取一眼认得出的值便于在抓包/日志里区分
+const CONTACT_PROBE_TYPE_ID: u64 = u64::from_be_bytes(*b"ztprobe0");
+
 /// 发给驱动线程的串行命令(与 process* 同线程执行,天然互斥)。
 ///
 /// 除 Stop 外均携带 `Sender<Result<(), NodeError>>` 应答端:驱动线程执行完
@@ -517,6 +522,25 @@ impl NodeHandle {
                 drop(Box::from_raw(inner));
             }
             return Err(NodeError::DataStoreFailed(format!("首次后台任务失败 rc={rc}")));
+        }
+        // 启动即主动 contact 缓存对端:核心对 peers.d 是懒加载(有流量才装载
+        // 并 HELLO 历史端点),重启方主动触碰可立即教会幸存方自己的新映射——
+        // 否则幸存方抱着已死路径等 ZT_PEER_PATH_EXPIRATION(243s)才重新
+        // WHOIS,全网恢复要分钟级。借 sendUserMessage 走 Switch::send:
+        // 内部 getPeer 触发缓存装载+对历史端点发 HELLO,无路径时还会向根
+        // 发 WHOIS,两条重发现路径一次全占。此刻驱动线程尚未 spawn,与首次
+        // 后台任务同线程串行,wire_send 回调触达 Inner 安全
+        for addr in unsafe { (*inner).store.cached_peer_addrs() } {
+            unsafe {
+                zt::ZT_Node_sendUserMessage(
+                    node,
+                    std::ptr::null_mut(),
+                    addr,
+                    CONTACT_PROBE_TYPE_ID,
+                    std::ptr::null(),
+                    0,
+                )
+            };
         }
         // Windows:主开关克隆给副口读线程(shutdown 置 false 时主/副读线程一并
         // 退出);须在主口读线程 move 走 running 之前克隆
