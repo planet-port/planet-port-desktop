@@ -173,9 +173,13 @@ impl RouteApplier {
             .filter(|r| !via_is_self(r, &self.if_name))
             .filter(|r| {
                 #[cfg(target_os = "macos")]
-                { !shadows_local_subnet(&r.target, &self.if_name) }
+                let keep = !shadows_local_subnet(&r.target, &self.if_name);
                 #[cfg(not(target_os = "macos"))]
-                { true }
+                let keep = {
+                    let _ = r;
+                    true
+                };
+                keep
             })
             .collect();
         for r in &want_kept {
