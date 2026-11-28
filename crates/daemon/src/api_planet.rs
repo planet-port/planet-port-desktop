@@ -217,6 +217,86 @@ fn planet_bin_path(st: &AppState, id: &str) -> PathBuf {
     st.config_dir.join("planets").join(format!("{id}.bin"))
 }
 
+/// 登记核心(planets_import REST 与 identity import 资产迁移共用):
+/// 已通过 parse_world 校验的 planet 字节流 → 写 planets/<worldId>.bin、
+/// 端口分配、RegistryEntry 插入与落盘,返回 planet id。name 为 None 时
+/// 缺省 `planet-<worldId>`;port_req 为 None 时走自动分配。冲突沿用
+/// REST 同款 409(planetExists / nameTaken / portInUse)。
+/// registry 锁只包登记判定与写盘,不跨 await。
+///
+/// icon/color/source/dataDir 的 REST 语义(URL 源标记、body 透传、目录
+/// 覆写)由调用方在登记后按需改写,核心一律落中立缺省。
+pub(crate) fn register_planet_bytes(
+    st: &AppState,
+    bytes: &[u8],
+    info: &world::WorldInfo,
+    name: Option<&str>,
+    port_req: Option<u16>,
+) -> Result<String, ApiErr> {
+    let id = info.world_id.to_string();
+    // registry 锁只包登记判定与写盘,不跨后续 start 的 await(MutexGuard 非 Send)
+    let mut reg = st.registry.lock().unwrap();
+
+    if reg.planets.iter().any(|e| e.world_id == info.world_id) {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "planetExists",
+            &format!("planet with worldId {} already exists", info.world_id),
+            None,
+        ));
+    }
+    let name = name
+        .map(String::from)
+        .unwrap_or_else(|| format!("planet-{}", info.world_id));
+    if reg.planets.iter().any(|e| name_of(e) == name) {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "nameTaken",
+            &format!("planet name \"{name}\" is already taken"),
+            None,
+        ));
+    }
+
+    let port = allocate_port(&reg, port_req)?;
+
+    // 拷贝源文件到 <config>/planets/<worldId>.bin
+    let dest = planet_bin_path(st, &id);
+    fs::create_dir_all(st.config_dir.join("planets"))
+        .map_err(|e| internal(format!("cannot create planets dir: {e}")))?;
+    fs::write(&dest, bytes).map_err(|e| internal(format!("cannot write {}: {e}", dest.display())))?;
+
+    // dataDir 缺省 <config>/data/<worldId>(config_dir 启动时已 canonicalize)
+    let data_dir = st.config_dir.join("data").join(&id);
+
+    let entry = RegistryEntry {
+        id: id.clone(),
+        world_id: info.world_id,
+        name: Some(name),
+        icon: None,
+        color: None,
+        source: "file".into(),
+        roots: info.roots.clone(),
+        file_size: bytes.len() as u64,
+        revision_time_ms: info.revision_ms,
+        imported_at_ms: now_unix() * 1000,
+        last_node_id: None,
+        data_dir,
+        port,
+        port_explicit: port_req.is_some(),
+        tcp_fallback_relay: None,
+        running: false,
+        enabled: true,
+        net_local: Default::default(),
+        net_detached: Default::default(),
+        moons: Vec::new(),
+        ifaces: Vec::new(),
+    };
+    reg.planets.push(entry);
+    reg.save(&st.config_dir)
+        .map_err(|e| internal(format!("cannot save registry: {e}")))?;
+    Ok(id)
+}
+
 pub async fn planets_import(
     State(st): State<AppState>,
     Json(body): Json<Value>,
@@ -331,51 +411,16 @@ pub async fn planets_import(
         ));
     }
 
-    let id = info.world_id.to_string();
-    // registry 锁只包登记判定与写盘,不跨后续 start 的 await(MutexGuard 非 Send);
-    // 块结束时一并归还,name 供事件消息使用
-    let name = {
-    let mut reg = st.registry.lock().unwrap();
-
-    if reg.planets.iter().any(|e| e.world_id == info.world_id) {
-        return Err(err(
-            StatusCode::CONFLICT,
-            "planetExists",
-            &format!("planet with worldId {} already exists", info.world_id),
-            None,
-        ));
-    }
-    let name = body
-        .get("name")
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .unwrap_or_else(|| format!("planet-{}", info.world_id));
-    if reg.planets.iter().any(|e| name_of(e) == name) {
-        return Err(err(
-            StatusCode::CONFLICT,
-            "nameTaken",
-            &format!("planet name \"{name}\" is already taken"),
-            None,
-        ));
-    }
-
     let requested_port = match body.get("port").and_then(|v| v.as_u64()) {
         Some(p) if p > 0 && p <= u16::MAX as u64 => Some(p as u16),
         // 缺省或非法(0/越界)均回退到自动分配
         _ => None,
     };
-    let port = allocate_port(&reg, requested_port)?;
-
-    // 拷贝源文件到 <config>/planets/<worldId>.bin
-    let dest = planet_bin_path(&st, &id);
-    fs::create_dir_all(st.config_dir.join("planets"))
-        .map_err(|e| internal(format!("cannot create planets dir: {e}")))?;
-    fs::write(&dest, &bytes).map_err(|e| internal(format!("cannot write {}: {e}", dest.display())))?;
-
-    // dataDir 覆写:先建目录再 canonicalize,registry 只存归一化后的绝对路径
-    // (杜绝 `..`/相对路径混入,DELETE 侧的目录守卫才能做可靠的逐组件比较);
-    // 缺省 <config>/data/<worldId>/(config_dir 启动时已 canonicalize,本身即安全)
-    let data_dir = match body.get("dataDir").and_then(|v| v.as_str()) {
+    // dataDir 覆写(仅 REST 有):先于登记解析,失败即整体失败、registry 不落
+    // 任何条目(与原实现一致)。先建目录再 canonicalize,registry 只存归一化
+    // 后的绝对路径(杜绝 `..`/相对路径混入,DELETE 侧的目录守卫才能做可靠的
+    // 逐组件比较)
+    let data_dir_override = match body.get("dataDir").and_then(|v| v.as_str()) {
         Some(d) if !d.is_empty() => {
             let pb = PathBuf::from(d);
             let pb = if pb.is_absolute() {
@@ -387,42 +432,48 @@ pub async fn planets_import(
             };
             fs::create_dir_all(&pb)
                 .map_err(|e| internal(format!("cannot create data dir {}: {e}", pb.display())))?;
-            fs::canonicalize(&pb)
-                .map_err(|e| internal(format!("cannot resolve data dir {}: {e}", pb.display())))?
+            Some(fs::canonicalize(&pb).map_err(|e| {
+                internal(format!("cannot resolve data dir {}: {e}", pb.display()))
+            })?)
         }
-        _ => st.config_dir.join("data").join(&id),
+        _ => None,
     };
 
-    let entry = RegistryEntry {
-        id: id.clone(),
-        world_id: info.world_id,
-        name: Some(name.clone()),
-        icon: body.get("icon").and_then(|v| v.as_str()).map(String::from),
-        color: body
-            .get("color")
-            .and_then(|v| v.as_str())
-            .map(String::from),
-        source: if is_url { "url".into() } else { "file".into() },
-        roots: info.roots.clone(),
-        file_size: bytes.len() as u64,
-        revision_time_ms: info.revision_ms,
-        imported_at_ms: now_unix() * 1000,
-        last_node_id: None,
-        data_dir,
-        port,
-        port_explicit: requested_port.is_some(),
-        tcp_fallback_relay: None,
-        running: false,
-        enabled: true,
-        net_local: Default::default(),
-        net_detached: Default::default(),
-        moons: Vec::new(),
-        ifaces: Vec::new(),
-    };
-    reg.planets.push(entry);
-    reg.save(&st.config_dir)
-        .map_err(|e| internal(format!("cannot save registry: {e}")))?;
-    name
+    let id = register_planet_bytes(
+        &st,
+        &bytes,
+        &info,
+        body.get("name").and_then(|v| v.as_str()),
+        requested_port,
+    )?;
+
+    // REST 专属语义补写:URL 源标记与 body 的 icon/color 透传;dataDir 用
+    // 登记前已归一化的路径覆写缺省值。有任一差异才二次落盘
+    let icon = body.get("icon").and_then(|v| v.as_str()).map(String::from);
+    let color = body
+        .get("color")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    if is_url || icon.is_some() || color.is_some() || data_dir_override.is_some() {
+        let mut reg = st.registry.lock().unwrap();
+        if let Some(e) = reg.planets.iter_mut().find(|e| e.id == id) {
+            if is_url {
+                e.source = "url".into();
+            }
+            e.icon = icon;
+            e.color = color;
+            if let Some(d) = data_dir_override {
+                e.data_dir = d;
+            }
+            reg.save(&st.config_dir)
+                .map_err(|e| internal(format!("cannot save registry: {e}")))?;
+        }
+    }
+
+    let name = {
+        let reg = st.registry.lock().unwrap();
+        let e = find_entry(&reg, &id)?;
+        name_of(e)
     };
 
     st.events
