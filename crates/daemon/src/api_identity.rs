@@ -28,6 +28,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
+use crate::identity_migrate;
 use crate::registry::IdentityMode;
 use crate::service_control::{self, OfficialServiceAction};
 use crate::state::{err, runtime_of, AppState};
@@ -251,6 +252,26 @@ pub async fn identity_import(
                     "nodeId": node_id,
                 })
             });
+        // 身份已与官方一致(存量补迁分流标志)与资产清单:官方目录的
+        // networks.d/moons.d 盘点结果,CLI 据此预览将迁移什么
+        let identity_match = g_node.as_deref() == Some(addr_s.as_str());
+        let dir = secret_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        let moons: Vec<Value> = identity_migrate::scan_moons(&dir)
+            .into_iter()
+            .map(|c| {
+                json!({
+                    "moonId": c.moon_id,
+                    "file": c.path,
+                })
+            })
+            .collect();
+        let migrate = json!({
+            "networks": identity_migrate::scan_networks(&dir),
+            "moons": moons,
+        });
         return Ok((
             StatusCode::OK,
             Json(json!({
@@ -262,6 +283,8 @@ pub async fn identity_import(
                     "nodeId": g_node,
                 },
                 "officialPlanet": official_planet,
+                "identityMatch": identity_match,
+                "migrate": migrate,
                 "matchingPlanet": matching_planet,
             })),
         ));
