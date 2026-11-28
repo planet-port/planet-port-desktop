@@ -87,7 +87,7 @@ fn parse_seed(s: &str) -> Option<u64> {
 
 /// StateStore 同款 moon 落盘路径:<data_dir>/<planet worldId>/moons.d/<moonId:016x>.moon
 /// (StateStore::new 的 world_dir 即按 PLANET worldId 建目录,文件名才是 moon 的 id)
-fn moon_file(data_dir: &std::path::Path, world_id: u64, moon_id: u64) -> PathBuf {
+pub(crate) fn moon_file(data_dir: &std::path::Path, world_id: u64, moon_id: u64) -> PathBuf {
     data_dir
         .join(world_id.to_string())
         .join("moons.d")

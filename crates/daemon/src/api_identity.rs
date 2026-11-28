@@ -5,7 +5,8 @@
 //!
 //! - registry 锁短临界区取克隆/改写后即放,不跨 await;
 //! - 官方服务停用是子进程阻塞操作,一律 spawn_blocking(红线);
-//! - 模式切换要求全部 planet stopped:先取 runtime_gate 再判运行态。
+//! - 模式切换(PUT /identity 及导入带 mode 且将变更)要求全部 planet
+//!   stopped:先取 runtime_gate 再判运行态。
 //!   仅查运行时表不够——start_planet 全程持 gate 且「先插 map 再置
 //!   running=true」,启动窗口内 map 已有记录而 running 仍为 false,若此时
 //!   放行改写 registry,实例会继续用旧身份而登记却是新身份;持 gate 后
@@ -14,6 +15,13 @@
 //!   但停禁官方服务最长 90s,全程持 gate 会把并发 start/stop 一并堵死;
 //!   时序为先做覆盖保护与停服务,再持 gate 在门闩内完成 busy 检查与双文件
 //!   原子落盘(全程无 await),把 90s 窗口从竞态暴露面里摘掉。
+//! - busy 检查按需生效:identityMatch(全局身份已与官方一致)且不改模式、
+//!   不写 planet 身份时本次导入不动任何身份,planet 运行中也放行,后续
+//!   迁移段的 join 对运行中实例照常工作;其余情形(含 force 覆盖)仍要求
+//!   全部 planet stopped。
+//! - 迁移段(planet 登记/网络 join/moon 落盘)含 await,在显式 drop 门闩
+//!   后执行,不占 runtime_gate;模式切换与 planet 身份写盘仍在门闩内完成,
+//!   门闩提前释放不影响其串行化保证。
 
 use std::fs;
 #[cfg(unix)]
@@ -133,9 +141,10 @@ pub async fn identity_list(State(st): State<AppState>) -> Result<Json<Value>, Ap
 }
 
 /// 解析官方客户端当前使用的 planet 文件(身份同目录下的 `planet`),供
-/// 导入响应提示"原网络挂在哪个 planet、是否已导入"。缺失/非 planet
-/// (如 moon)/解析失败一律 None,不影响导入主流程。
-fn official_planet_info(secret_path: &std::path::Path) -> Option<Value> {
+/// 导入响应提示"原网络挂在哪个 planet、是否已导入",并供迁移段定位
+/// 待登记/复用的 planet。缺失/非 planet(如 moon)/解析失败一律 None,
+/// 不影响导入主流程。
+pub(crate) fn official_planet_info(secret_path: &std::path::Path) -> Option<Value> {
     let path = secret_path.with_file_name("planet");
     let bytes = fs::read(&path).ok()?;
     let info = crate::world::parse_world(&bytes).ok()?;
@@ -214,6 +223,9 @@ pub async fn identity_import(
             "identity.secret and identity.public addresses do not match",
         ));
     }
+    // 身份已与官方一致:存量补迁场景(此前导入只迁身份),本次跳过身份
+    // 覆写(--force 不再必需),只走资产迁移
+    let identity_match = previous_node_id.as_deref() == Some(addr_s.as_str());
     // 2.5 预检(只读):返回导入决策所需的全部事实,不做任何变更(不覆盖、
     // 不停官方服务)。CLI 交互提问(模式选择/覆盖确认/相同 planet 二选一)
     // 基于此响应,最终再发正式导入。响应带 preflight 标记,旧 daemon 会
@@ -289,10 +301,11 @@ pub async fn identity_import(
             })),
         ));
     }
-    // 3. 覆盖保护:已有全局身份且未 force → 拒绝
+    // 3. 覆盖保护:已有全局身份且未 force → 拒绝(identityMatch 时身份
+    // 本就不变,无需 force 豁免)
     let dest_secret = st.config_dir.join("identity.secret");
     let dest_public = st.config_dir.join("identity.public");
-    if dest_secret.exists() && !force {
+    if dest_secret.exists() && !force && !identity_match {
         return Err(err(
             StatusCode::CONFLICT,
             "identityExists",
@@ -317,42 +330,15 @@ pub async fn identity_import(
             None,
         ));
     }
-    // 3.5 运行态守卫:任何 planet 运行中都不允许导入(尤其 --force 覆盖
-    // 共享身份)——否则出现「实例用旧地址、列表显新地址」的分裂,先拒绝
-    // 并指引逐个 stop。判定 = runtime_of(实际运行)+ registry.running
-    // (期望状态,启动窗口内 runtime 表可能有空档)。此时正持 runtime_gate:
-    // start_planet 全程持 gate 且身份在 NodeHandle::start 内被读/生成,仅查
-    // 运行态会在整个启动窗口双盲,持 gate 后与并发 start 串行化,从根上
-    // 消除「实例用旧身份、config 根已是新身份」的分裂。锁纪律:短临界区——
-    // 锁内只取 id/name/布尔即放,runtime_of 另锁 planets 表,不嵌套持锁;
-    // 门闩内(含后续落盘)全程无 await。
-    let _gate = st.runtime_gate.lock().await;
-    let all_planets: Vec<(String, bool, String)> = {
-        let reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        reg.planets
-            .iter()
-            .map(|e| (e.id.clone(), e.running, crate::api_planet::name_of(e)))
-            .collect()
+    // 目标模式与导入前状态先行解析:needs_stopped 判定与后续模式切换、
+    // superseded 计算都依赖它们。导入前模式与各 planet 独立身份地址:
+    // Independent 模式下这些身份连同全局旧身份都会被本次导入取代,一并
+    // 报给 CLI 作待清理线索。
+    let want_mode = match body.get("mode").and_then(|v| v.as_str()) {
+        Some("shared") => Some(IdentityMode::Shared),
+        Some("independent") => Some(IdentityMode::Independent),
+        _ => None,
     };
-    let busy: Vec<String> = all_planets
-        .into_iter()
-        .filter(|(id, running, _)| *running || runtime_of(&st, id).is_some())
-        .map(|(id, _, name)| format!("{name}(id {id})"))
-        .collect();
-    if !busy.is_empty() {
-        return Err(err(
-            StatusCode::CONFLICT,
-            "globalIdentityInUse",
-            &format!(
-                "global identity is in use by running planet(s): {}; \
-                 disable them first (`planet-port planet disable <planet>`) and retry",
-                busy.join(", ")
-            ),
-            None,
-        ));
-    }
-    // 导入前模式与各 planet 独立身份地址:Independent 模式下这些身份
-    // 连同全局旧身份都会被本次导入取代,一并报给 CLI 作待清理线索
     let (prev_mode, prev_planet_ids): (IdentityMode, Vec<String>) = {
         let reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         (
@@ -360,11 +346,54 @@ pub async fn identity_import(
             reg.planets.iter().filter_map(|e| e.last_node_id.clone()).collect(),
         )
     };
+    // 只有会动身份/模式/planet 身份的写入才要求全部 planet stopped;
+    // identityMatch 且无这些写入时,迁移段的 join 对运行中 planet 照常工作
+    let mode_will_change = want_mode.is_some_and(|m| m != prev_mode);
+    let planet_official_req = want_mode.unwrap_or(prev_mode) == IdentityMode::Independent
+        && body.get("planetIdentity").and_then(|v| v.as_str()) == Some("official");
+    let needs_stopped = !identity_match || mode_will_change || planet_official_req;
+    // 3.5 运行态守卫:needs_stopped 时任何 planet 运行中都不允许导入
+    // (尤其 --force 覆盖共享身份)——否则出现「实例用旧地址、列表显新
+    // 地址」的分裂,先拒绝并指引逐个 stop。判定 = runtime_of(实际运行)
+    // + registry.running
+    // (期望状态,启动窗口内 runtime 表可能有空档)。此时正持 runtime_gate:
+    // start_planet 全程持 gate 且身份在 NodeHandle::start 内被读/生成,仅查
+    // 运行态会在整个启动窗口双盲,持 gate 后与并发 start 串行化,从根上
+    // 消除「实例用旧身份、config 根已是新身份」的分裂。锁纪律:短临界区——
+    // 锁内只取 id/name/布尔即放,runtime_of 另锁 planets 表,不嵌套持锁;
+    // 门闩内(含后续落盘)全程无 await。
+    let _gate = st.runtime_gate.lock().await;
+    if needs_stopped {
+        let all_planets: Vec<(String, bool, String)> = {
+            let reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.planets
+                .iter()
+                .map(|e| (e.id.clone(), e.running, crate::api_planet::name_of(e)))
+                .collect()
+        };
+        let busy: Vec<String> = all_planets
+            .into_iter()
+            .filter(|(id, running, _)| *running || runtime_of(&st, id).is_some())
+            .map(|(id, _, name)| format!("{name}(id {id})"))
+            .collect();
+        if !busy.is_empty() {
+            return Err(err(
+                StatusCode::CONFLICT,
+                "globalIdentityInUse",
+                &format!(
+                    "global identity is in use by running planet(s): {}; \
+                     disable them first (`planet-port planet disable <planet>`) and retry",
+                    busy.join(", ")
+                ),
+                None,
+            ));
+        }
+    }
     // 4.5 gate 内重判覆盖保护:步骤 3 的判定发生在停服务(最长 90s)之前,
     // 并发的两个非 force 导入都可能先过守卫再先后进门闩,后者会静默覆盖
     // 前者。此处正持门闩、紧邻落盘,重判一次把窗口封死;前置判定保留作
     // fail-fast,避免无谓停官方服务。
-    if dest_secret.exists() && !force {
+    if dest_secret.exists() && !force && !identity_match {
         return Err(err(
             StatusCode::CONFLICT,
             "identityExists",
@@ -372,140 +401,148 @@ pub async fn identity_import(
             None,
         ));
     }
-    // 5. 写盘:secret/public 两文件必须成对生效。先各自写好不同名的 tmp
-    // (不能用 with_extension("tmp"),它会把 identity.secret/public 都变成
-    // identity.tmp 而互相覆盖),每个 tmp 写完立即收紧到 0600(rename 保留
-    // 权限),消除「先 0644 落盘、后补 chmod」的明文窗口;chmod 失败不留
-    // 半态:清理 tmp、events 留痕并以 internal 错误中止。rename 前先把旧
-    // dest 各自挪成 .bak(secret 成功而 public 失败时旧 public 仍可整对
-    // 复原),两个 tmp 都 rename 成功才删 .bak;任一 rename 失败则把已
-    // rename 的 dest 与 .bak 复原回原名、清理 tmp 并以 internal 错误中止,
-    // 磁盘不留「新 secret 配旧 public」的半态。
-    let tmp_for = |dest: &std::path::Path| -> PathBuf {
-        let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("identity");
-        dest.with_file_name(format!("{name}.tmp"))
-    };
-    let tmp_secret = tmp_for(&dest_secret);
-    let tmp_public = tmp_for(&dest_public);
-    let cleanup_tmps = || {
-        let _ = fs::remove_file(&tmp_secret);
-        let _ = fs::remove_file(&tmp_public);
-    };
-    let tighten = |tmp: &std::path::Path| -> Result<(), std::io::Error> {
-        #[cfg(unix)]
-        {
-            fs::set_permissions(tmp, fs::Permissions::from_mode(0o600))
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = tmp;
-            Ok(())
-        }
-    };
-    for (tmp, payload) in [(&tmp_secret, &secret), (&tmp_public, &public)] {
-        if let Err(e) = fs::write(tmp, payload) {
-            cleanup_tmps();
-            return Err(internal(format!("cannot write {}: {e}", tmp.display())));
-        }
-        if let Err(e) = tighten(tmp) {
-            cleanup_tmps();
-            st.events.push(
-                "global",
-                "identitySecretPermFailed",
-                &format!("cannot tighten {} to 0600: {e}", tmp.display()),
-            );
-            return Err(internal(format!(
-                "cannot tighten {} to 0600: {e}",
-                tmp.display()
-            )));
-        }
-    }
-    // rename 前备份旧 dest:rename 是覆盖式语义,旧 identity.secret/public
-    // 一旦被第一个 rename 吃掉就无法凭自身复原,只能靠 .bak
-    let bak_for = |dest: &std::path::Path| -> PathBuf {
-        let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("identity");
-        dest.with_file_name(format!("{name}.bak"))
-    };
-    let bak_secret = bak_for(&dest_secret);
-    let bak_public = bak_for(&dest_public);
-    let stage_bak =
-        |dest: &std::path::Path, bak: &std::path::Path| -> Result<(), std::io::Error> {
-            if dest.exists() {
-                fs::rename(dest, bak)
-            } else {
+    if !identity_match {
+        // 5. 写盘:secret/public 两文件必须成对生效。先各自写好不同名的 tmp
+        // (不能用 with_extension("tmp"),它会把 identity.secret/public 都变成
+        // identity.tmp 而互相覆盖),每个 tmp 写完立即收紧到 0600(rename 保留
+        // 权限),消除「先 0644 落盘、后补 chmod」的明文窗口;chmod 失败不留
+        // 半态:清理 tmp、events 留痕并以 internal 错误中止。rename 前先把旧
+        // dest 各自挪成 .bak(secret 成功而 public 失败时旧 public 仍可整对
+        // 复原),两个 tmp 都 rename 成功才删 .bak;任一 rename 失败则把已
+        // rename 的 dest 与 .bak 复原回原名、清理 tmp 并以 internal 错误中止,
+        // 磁盘不留「新 secret 配旧 public」的半态。
+        let tmp_for = |dest: &std::path::Path| -> PathBuf {
+            let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("identity");
+            dest.with_file_name(format!("{name}.tmp"))
+        };
+        let tmp_secret = tmp_for(&dest_secret);
+        let tmp_public = tmp_for(&dest_public);
+        let cleanup_tmps = || {
+            let _ = fs::remove_file(&tmp_secret);
+            let _ = fs::remove_file(&tmp_public);
+        };
+        let tighten = |tmp: &std::path::Path| -> Result<(), std::io::Error> {
+            #[cfg(unix)]
+            {
+                fs::set_permissions(tmp, fs::Permissions::from_mode(0o600))
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = tmp;
                 Ok(())
             }
         };
-    // 归位单个 dest:.bak 存在才 rename 回原名;归位失败不吞错,留痕
-    // identityRestoreFailed 并返回 false,让调用方如实上报回滚结果
-    let restore = |bak: &std::path::Path, dest: &std::path::Path| -> bool {
-        if !bak.exists() {
-            return true;
-        }
-        match fs::rename(bak, dest) {
-            Ok(()) => true,
-            Err(e) => {
+        for (tmp, payload) in [(&tmp_secret, &secret), (&tmp_public, &public)] {
+            if let Err(e) = fs::write(tmp, payload) {
+                cleanup_tmps();
+                return Err(internal(format!("cannot write {}: {e}", tmp.display())));
+            }
+            if let Err(e) = tighten(tmp) {
+                cleanup_tmps();
                 st.events.push(
                     "global",
-                    "identityRestoreFailed",
-                    &format!("cannot restore {} from {}: {e}", dest.display(), bak.display()),
+                    "identitySecretPermFailed",
+                    &format!("cannot tighten {} to 0600: {e}", tmp.display()),
                 );
-                false
+                return Err(internal(format!(
+                    "cannot tighten {} to 0600: {e}",
+                    tmp.display()
+                )));
             }
         }
-    };
-    let restore_all = || {
-        let secret_ok = restore(&bak_secret, &dest_secret);
-        let public_ok = restore(&bak_public, &dest_public);
-        secret_ok && public_ok
-    };
-    if let Err(e) = stage_bak(&dest_secret, &bak_secret).and_then(|()| stage_bak(&dest_public, &bak_public)) {
-        // secret 已挪成 .bak 而原名缺位,不归位会让下次 start 读不到
-        // secret 而生成全新身份、静默换地址,必须先复原再中止
-        restore_all();
-        cleanup_tmps();
-        return Err(internal(format!("cannot back up existing identity: {e}")));
-    }
-    // 各 dest 是否有旧身份(即有 .bak):回滚时 .bak 归位会覆盖掉已写入
-    // 的新文件;首次导入无 .bak,已写入的 dest 是孤儿新文件,须删除
-    let had_bak = [bak_secret.exists(), bak_public.exists()];
-    let mut written: Vec<(&std::path::Path, bool)> = Vec::new();
-    for (i, (tmp, dest)) in [(&tmp_secret, &dest_secret), (&tmp_public, &dest_public)]
-        .into_iter()
-        .enumerate()
-    {
-        if let Err(e) = fs::rename(tmp, dest) {
-            // 失败复原:有 .bak 的 dest 用 .bak 归位覆盖新文件,无 .bak
-            // 的已写入 dest 删除孤儿,tmp 一并清理不留垃圾
-            let rollback_ok = restore_all();
-            for (d, bak) in &written {
-                if !*bak {
-                    if let Err(del_err) = fs::remove_file(d) {
-                        st.events.push(
-                            "global",
-                            "identityRestoreFailed",
-                            &format!("cannot remove orphaned {}: {del_err}", d.display()),
-                        );
+        // rename 前备份旧 dest:rename 是覆盖式语义,旧 identity.secret/public
+        // 一旦被第一个 rename 吃掉就无法凭自身复原,只能靠 .bak
+        let bak_for = |dest: &std::path::Path| -> PathBuf {
+            let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("identity");
+            dest.with_file_name(format!("{name}.bak"))
+        };
+        let bak_secret = bak_for(&dest_secret);
+        let bak_public = bak_for(&dest_public);
+        let stage_bak =
+            |dest: &std::path::Path, bak: &std::path::Path| -> Result<(), std::io::Error> {
+                if dest.exists() {
+                    fs::rename(dest, bak)
+                } else {
+                    Ok(())
+                }
+            };
+        // 归位单个 dest:.bak 存在才 rename 回原名;归位失败不吞错,留痕
+        // identityRestoreFailed 并返回 false,让调用方如实上报回滚结果
+        let restore = |bak: &std::path::Path, dest: &std::path::Path| -> bool {
+            if !bak.exists() {
+                return true;
+            }
+            match fs::rename(bak, dest) {
+                Ok(()) => true,
+                Err(e) => {
+                    st.events.push(
+                        "global",
+                        "identityRestoreFailed",
+                        &format!("cannot restore {} from {}: {e}", dest.display(), bak.display()),
+                    );
+                    false
+                }
+            }
+        };
+        let restore_all = || {
+            let secret_ok = restore(&bak_secret, &dest_secret);
+            let public_ok = restore(&bak_public, &dest_public);
+            secret_ok && public_ok
+        };
+        if let Err(e) = stage_bak(&dest_secret, &bak_secret).and_then(|()| stage_bak(&dest_public, &bak_public)) {
+            // secret 已挪成 .bak 而原名缺位,不归位会让下次 start 读不到
+            // secret 而生成全新身份、静默换地址,必须先复原再中止
+            restore_all();
+            cleanup_tmps();
+            return Err(internal(format!("cannot back up existing identity: {e}")));
+        }
+        // 各 dest 是否有旧身份(即有 .bak):回滚时 .bak 归位会覆盖掉已写入
+        // 的新文件;首次导入无 .bak,已写入的 dest 是孤儿新文件,须删除
+        let had_bak = [bak_secret.exists(), bak_public.exists()];
+        let mut written: Vec<(&std::path::Path, bool)> = Vec::new();
+        for (i, (tmp, dest)) in [(&tmp_secret, &dest_secret), (&tmp_public, &dest_public)]
+            .into_iter()
+            .enumerate()
+        {
+            if let Err(e) = fs::rename(tmp, dest) {
+                // 失败复原:有 .bak 的 dest 用 .bak 归位覆盖新文件,无 .bak
+                // 的已写入 dest 删除孤儿,tmp 一并清理不留垃圾
+                let rollback_ok = restore_all();
+                for (d, bak) in &written {
+                    if !*bak {
+                        if let Err(del_err) = fs::remove_file(d) {
+                            st.events.push(
+                                "global",
+                                "identityRestoreFailed",
+                                &format!("cannot remove orphaned {}: {del_err}", d.display()),
+                            );
+                        }
                     }
                 }
+                cleanup_tmps();
+                return Err(internal(format!(
+                    "cannot rename to {} ({e}); {}",
+                    dest.display(),
+                    if rollback_ok {
+                        "previous identity restored"
+                    } else {
+                        "rollback attempted; check events / identityRestoreFailed"
+                    }
+                )));
             }
-            cleanup_tmps();
-            return Err(internal(format!(
-                "cannot rename to {} ({e}); {}",
-                dest.display(),
-                if rollback_ok {
-                    "previous identity restored"
-                } else {
-                    "rollback attempted; check events / identityRestoreFailed"
-                }
-            )));
+            written.push((dest, had_bak[i]));
         }
-        written.push((dest, had_bak[i]));
+        let _ = fs::remove_file(&bak_secret);
+        let _ = fs::remove_file(&bak_public);
+        st.events
+            .push("global", "identityImported", &format!("global identity imported: {addr_s}"));
+    } else {
+        st.events.push(
+            "global",
+            "identityReused",
+            &format!("global identity already matches official {addr_s}"),
+        );
     }
-    let _ = fs::remove_file(&bak_secret);
-    let _ = fs::remove_file(&bak_public);
-    st.events
-        .push("global", "identityImported", &format!("global identity imported: {addr_s}"));
     // 官方客户端当前 planet 的识别与已注册比对:身份迁移保留了原节点
     // 地址,成员资格随之保留,但"原网络挂在哪个 planet"只有官方目录里
     // 的 `planet` 文件知道。报给 CLI 才能提示"直接 join 恢复"还是
@@ -519,16 +556,12 @@ pub async fn identity_import(
         }
         v
     });
-    // 身份模式:交还用户选择(body.mode;缺省不改,兼容脚本与旧客户端)。
-    // 是否切共享不该由导入擅自决定——共享会变更独立模式下全部 planet
-    // 的运行地址。模式切换前置(全部 planet stopped)与导入运行态守卫
-    // 同款,此刻必满足;仍持 runtime_gate,registry 改写与并发 start
+    // 身份模式:交还用户选择(body.mode;缺省不改,兼容脚本与旧客户端,
+    // want_mode 已在门闩前解析供 needs_stopped 判定)。是否切共享不该由
+    // 导入擅自决定——共享会变更独立模式下全部 planet 的运行地址。模式
+    // 切换前置(全部 planet stopped)在 mode_will_change 时已由
+    // needs_stopped 保证;仍持 runtime_gate,registry 改写与并发 start
     // 串行化。写盘失败沿用既有语义:内存已生效、事件留痕。
-    let want_mode = match body.get("mode").and_then(|v| v.as_str()) {
-        Some("shared") => Some(IdentityMode::Shared),
-        Some("independent") => Some(IdentityMode::Independent),
-        _ => None,
-    };
     let mut mode_changed = false;
     if let Some(m) = want_mode {
         let mut reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -604,6 +637,11 @@ pub async fn identity_import(
         OfficialServiceAction::NotInstalled => "notInstalled",
         OfficialServiceAction::Failed(_) => unreachable!("failed 已在上方拦截"),
     };
+    // 迁移段在门闩外执行:join/自动拉起含 await,不能占 runtime_gate。
+    // 此前身份/模式/planet 身份的写盘均已在门闩内完成,提前释放不影响
+    // 它们与并发 start 的串行化
+    drop(_gate);
+    let migrate = identity_migrate::run(&st, &secret_path).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -615,6 +653,8 @@ pub async fn identity_import(
             "identityMode": mode_str(final_mode),
             "modeChanged": mode_changed,
             "planetIdentityApplied": planet_identity_applied,
+            "identityMatch": identity_match,
+            "migrate": migrate,
         })),
     ))
 }
