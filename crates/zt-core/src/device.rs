@@ -35,6 +35,10 @@ pub fn iface_name_of(nwid: u64) -> String {
 /// 命名的撞名兜底前提——macOS SIOCIFCREATE 对已存在名会静默复用)
 #[cfg(not(windows))]
 pub(crate) fn iface_exists(name: &str) -> bool {
-    // SAFETY: if_nametoindex 只读内核接口表,指针在调用期间有效
-    unsafe { libc::if_nametoindex(name.as_ptr().cast()) != 0 }
+    // 设备名是纯 hex 派生串,含内嵌 NUL 只可能是上游 bug,按不存在处理
+    match std::ffi::CString::new(name) {
+        // SAFETY: if_nametoindex 只读内核接口表,c 指针 NUL 结尾且在调用期间有效
+        Ok(c) => unsafe { libc::if_nametoindex(c.as_ptr()) != 0 },
+        Err(_) => false,
+    }
 }
