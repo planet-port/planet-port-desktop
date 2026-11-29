@@ -156,6 +156,11 @@ export function DialogContent({
         data-slot="dialog-content"
         data-testid={testId}
         aria-describedby={undefined}
+        // 挂载抢焦必须阻断:FocusScope 默认 focus 首个可聚焦元素,focusin 落在
+        // portal 弹层(抽屉 DOM 之外)会被下层抽屉的 DismissableLayer 判为
+        // focus-outside 连锁关闭抽屉,抽屉卸载连带弹死(2026-11-29 重装弹窗
+        // 一闪而过实机踩坑);Sheet 同款处理,见 Sheet.tsx onOpenAutoFocus
+        onOpenAutoFocus={e => e.preventDefault()}
         onPointerDownOutside={allowToastLayer}
         onFocusOutside={allowToastLayer}
         className={cn(
