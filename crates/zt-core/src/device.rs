@@ -17,13 +17,22 @@ pub use device_win::*;
 pub use device_unix::*;
 
 /// 网络设备名按 nwid 确定派生,启停/重启不变,供防火墙规则与排障按名
-/// 引用:后缀统一取 nwid 后 8 位 hex(16 位全段放不进 unix IFNAMSIZ);
-/// 前缀 macOS feth(tun-rs 强制)/ Linux pp(与官方 zt 系隔离)/
-/// Windows planet-port(维持既有格式,仅归拢到本函数)。
+/// 引用:Linux/Windows 后缀取 nwid 后 8 位 hex(16 位全段放不进 unix
+/// IFNAMSIZ);macOS feth 单元号是内核硬约束——须纯十进制且 ≤9999
+/// (字母 EINVAL、5 位以上数值 ENXIO,实测 2026-11-29)。双轨映射:
+/// 后 4 位 hex 恰好全数字(如 …8318)则照用字符串,含字母时降级为
+/// 尾 16 位数值 mod 10000。前缀 macOS feth(tun-rs 强制)/ Linux pp
+/// (与官方 zt 系隔离)/ Windows planet-port(维持既有格式,仅归拢到
+/// 本函数)。
 pub fn iface_name_of(nwid: u64) -> String {
     let hex = format!("{nwid:016x}");
     if cfg!(target_os = "macos") {
-        format!("feth{}", &hex[8..])
+        let tail = &hex[12..];
+        if tail.bytes().all(|b| b.is_ascii_digit()) {
+            format!("feth{tail}")
+        } else {
+            format!("feth{:04}", (nwid & 0xFFFF) % 10000)
+        }
     } else if cfg!(target_os = "windows") {
         format!("planet-port{hex}")
     } else {
