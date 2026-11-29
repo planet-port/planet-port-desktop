@@ -87,7 +87,7 @@ pub fn bind_secondary(mut rng: impl FnMut() -> u32) -> Option<UdpSocket> {
 /// wire_send 单包选路决策(纯函数,驱动线程执行)。
 ///
 /// 官方语义对照:
-/// - localSocket==0:核心不指定 → 主口必发,副口并存则冗余发(Phy sock=-1);
+/// - localSocket==0 或 -1:核心不指定 → 绑定 socket 全集各发一份(官方 udpSendAll;核心探测 HELLO 固定传 -1,见 Peer.cpp sendHELLO);
 /// - localSocket==TCP 哨兵:核心要求走 TCP 学到的路径 → 仅入隧道;
 /// - 其它:指定 socket(副口 fd 匹配则副口发,否则主口);
 /// - mirror_tcp:隧道 Established 期间,global IPv4 的 UDP 发包同时镜像进
@@ -101,7 +101,7 @@ pub fn plan_wire(
     if local_socket == TCP_LOCAL_SOCKET {
         return WirePlan { udp: vec![WireRoute::Tcp], mirror_tcp: false };
     }
-    let udp = if local_socket == 0 {
+    let udp = if local_socket == 0 || local_socket == -1 {
         let mut v = vec![WireRoute::Primary];
         if secondary_local.is_some() {
             v.push(WireRoute::Secondary);
