@@ -31,23 +31,23 @@
 //!    socket 的 local_socket 值三元组)→ 唤醒驱动线程,驱动线程每圈
 //!    `try_recv` 排空;读线程忽略 WSAECONNRESET(此前 send 到某地址收到
 //!    ICMP port-unreachable 后下一次 recv 必报,ZeroTier 官方同款)。
-//!    主口之外还有副口通道(UDP 受限网络降级):Unix 进 poll 三元组;
-//!    Windows 副口有独立读线程(own 开关独立于主 running,换绑时单独停旧
+//!    主口之外还有副口通道(UDP 受限网络降级):Unix 副口整组进动态 poll
+//!    数组;Windows 副口有独立读线程(own 开关独立于主 running,换绑时单独停旧
 //!    拉新;主开关 running=false 一并停两个读线程)。副口换绑/收发全部在
-//!    驱动线程,Inner.secondary 无需加锁。
+//!    驱动线程,Inner 的 secondary/pool 无需加锁。
 //! 3. TCP 隧道线程(run_tcp_tunnel,平台无关):relay 配置后即 spawn,与
 //!    驱动线程经 TcpCmd/TcpUp 双向通道互通;只持通道端点、唤醒闭包克隆与
 //!    running Arc,绝不触 Inner 指针。收包经通道回驱动线程按 TCP 哨兵
 //!    localSocket 喂核心。状态机(tcp_state)仅驱动线程读写。
-//! 4. `udp_fd`:Unix `as_raw_fd()`;Windows `as_raw_socket()`(winsock SOCKET,
-//!    收发同一底层 socket,读线程侧句柄值为 `try_clone` 复制件)。
+//! 4. localSocket:Unix = socket fd(`as_raw_fd()`,池内每 socket 一值);
+//!    Windows = SOCKET 句柄值(`as_raw_socket()`,收发同一底层 socket,读
+//!    线程侧句柄值为 `try_clone` 复制件)。
 //! 5. `multicastSubscribe` 的 ADI 形参在 Win32 绑定下是 `c_ulong`(32 位)。
 
 #[cfg(not(windows))]
 use std::fs::File;
 use std::io;
-use std::net::SocketAddr;
-use std::net::UdpSocket;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 #[cfg(not(windows))]
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 #[cfg(windows)]
@@ -236,9 +236,16 @@ pub(crate) enum FrameOut {
 
 struct Inner {
     store: StateStore,
+    // Windows:wildcard 主口/副口(一期形态原样保留;Windows 逐地址绑定与
+    // 阻塞读线程/动态增删的组合风险高,归三期评估)
+    #[cfg(windows)]
     udp: UdpSocket,
     /// 副口(驱动线程独占换绑/收发;wire_send 亦在驱动线程,无竞争)
+    #[cfg(windows)]
     secondary: Option<UdpSocket>,
+    /// Unix:逐地址绑定 socket 池(G2;仅驱动线程读写,Windows 无此字段)
+    #[cfg(not(windows))]
+    pool: BoundPool,
     // 回调出口通道(回调线程 = 驱动线程,send 只在 shutdown 后才可能失败)
     frame_out: Sender<FrameOut>,
     event_out: Sender<NodeEvent>,
@@ -378,6 +385,148 @@ fn make_pipe() -> io::Result<(File, File)> {
     Ok((unsafe { File::from_raw_fd(fds[0]) }, unsafe { File::from_raw_fd(fds[1]) }))
 }
 
+/// 逐地址绑定 socket(池条目)。`ifname` 为空串标记 wildcard 回落条目
+/// (主口逐地址绑定全失败时的一期形态;diff/发送全集把它当普通组员)
+pub(crate) struct BoundSock {
+    pub sock: UdpSocket,
+    pub ifname: String,
+}
+
+impl BoundSock {
+    /// localSocket 身份值(收包喂核心与发送查找同源)
+    fn id(&self) -> i64 {
+        sock_id(&self.sock)
+    }
+    /// 绑定地址(取不到按 0.0.0.0:0 处理:恒不与真实地址相等 → diff 判为
+    /// 消失重建;wildcard 条目即 0.0.0.0,广告侧按 is_unspecified 过滤)
+    fn addr(&self) -> SocketAddr {
+        self.sock
+            .local_addr()
+            .unwrap_or_else(|_| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
+    }
+}
+
+/// 逐地址绑定 socket 池(每行星一份,行星端口不同互不相交;仅驱动线程
+/// 读写,wire_send 同线程)。主口组 = 本机每个可用地址 × 行星端口;副口组
+/// = 同地址集 × 随机副口端口;主口逐地址全绑定失败回落 wildcard(一期形态)
+pub(crate) struct BoundPool {
+    /// 行星主口端口(建池即定,后续新增绑定复用)
+    planet_port: u16,
+    /// 主口组;回落态为单条 wildcard 条目(ifname 空)
+    pub(crate) primary: Vec<BoundSock>,
+    /// 副口组;空 = 暂无副口(绑定失败或回落态绑定失败)
+    pub(crate) secondary: Vec<BoundSock>,
+}
+
+impl BoundPool {
+    /// 全部 socket(主口组 + 副口组)。poll 数组与发送全集共用此顺序
+    fn all(&self) -> Vec<&BoundSock> {
+        self.primary.iter().chain(self.secondary.iter()).collect()
+    }
+    /// 回落态判定:主口组存在 wildcard 条目
+    fn is_fallback(&self) -> bool {
+        self.primary.iter().any(|b| b.ifname.is_empty())
+    }
+    /// 主口端口(回落态即 wildcard 端口;取不到按建池端口)
+    fn primary_port(&self) -> u16 {
+        self.primary
+            .first()
+            .map(|b| b.addr().port())
+            .filter(|p| *p != 0)
+            .unwrap_or(self.planet_port)
+    }
+    /// 副口端口(无副口 None)
+    fn secondary_port(&self) -> Option<u16> {
+        self.secondary.first().map(|b| b.addr().port()).filter(|p| *p != 0)
+    }
+    /// 实际绑定地址(v4+v6,各带其端口;wildcard 0.0.0.0 不广告),directPaths 用
+    fn bound_addrs(&self) -> Vec<SocketAddr> {
+        let mut out: Vec<SocketAddr> = self
+            .all()
+            .into_iter()
+            .map(|b| b.addr())
+            .filter(|a| !a.ip().is_unspecified())
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// 在指定地址 × 端口上绑一个池 socket:非阻塞;Linux 再 best-effort
+/// SO_BINDTODEVICE 绑死接口,防托管路由把物理流量带偏(官方 Binder 同款,
+/// Binder.hpp:454-464)——失败一律忽略,无权限(EPERM)时仅地址绑定兜底;
+/// macOS/其余平台无此选项,仅地址绑定已足够
+#[cfg(not(windows))]
+fn bind_pool_socket(addr: IpAddr, port: u16, _ifname: &str) -> Option<UdpSocket> {
+    let s = UdpSocket::bind(SocketAddr::new(addr, port)).ok()?;
+    let _ = s.set_nonblocking(true);
+    #[cfg(target_os = "linux")]
+    if !_ifname.is_empty() {
+        // SO_BINDTODEVICE 须带 NUL 终止的接口名(内核按 IFNAMSIZ 截断)
+        let mut name = _ifname.as_bytes().to_vec();
+        name.push(0);
+        let _ = unsafe {
+            libc::setsockopt(
+                s.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_BINDTODEVICE,
+                name.as_ptr() as *const libc::c_void,
+                name.len() as libc::socklen_t,
+            )
+        };
+    }
+    Some(s)
+}
+
+/// 全新绑定一组(地址集 × 端口);单地址失败仅跳过,不影响其余(官方同款宽容)
+#[cfg(not(windows))]
+fn bind_group(ifaces: &[crate::ifaddr::DirectPathIface], port: u16) -> Vec<BoundSock> {
+    ifaces
+        .iter()
+        .filter_map(|it| {
+            bind_pool_socket(it.addr, port, &it.ifname)
+                .map(|sock| BoundSock { sock, ifname: it.ifname.clone() })
+        })
+        .collect()
+}
+
+/// 副口整组绑定:随机起点顺试(bind_secondary 同款参数),每轮用候选端口
+/// 对地址集各绑一次,至少一个地址成功即收下(失败地址仅跳过);全失败换
+/// 下一端口,直到 SECONDARY_PORT_TRIALS 上限
+#[cfg(not(windows))]
+fn build_secondary_group(ifaces: &[crate::ifaddr::DirectPathIface]) -> Vec<BoundSock> {
+    let start = u32::from(transport::SECONDARY_PORT_MIN)
+        + rand::random::<u32>() % transport::SECONDARY_PORT_SPAN;
+    for off in 0..transport::SECONDARY_PORT_TRIALS {
+        let Some(p) = start.checked_add(off) else { break };
+        if p < u32::from(transport::SECONDARY_PORT_MIN)
+            || p > u32::from(transport::SECONDARY_PORT_MAX)
+        {
+            break;
+        }
+        let group = bind_group(ifaces, p as u16);
+        if !group.is_empty() {
+            return group;
+        }
+    }
+    Vec::new()
+}
+
+/// poll 数组重建:池内全部 socket fd(BoundPool::all 顺序)+ 末位唤醒管道。
+/// 红线:必须与池变更同一 tick 执行且在变更之后,绝不 poll 已关闭 fd
+#[cfg(not(windows))]
+fn build_polls(inner: &Inner, wake_rd: RawFd) -> Vec<libc::pollfd> {
+    let mut polls: Vec<libc::pollfd> = inner
+        .pool
+        .all()
+        .into_iter()
+        .map(|b| libc::pollfd { fd: b.sock.as_raw_fd(), events: libc::POLLIN, revents: 0 })
+        .collect();
+    polls.push(libc::pollfd { fd: wake_rd, events: libc::POLLIN, revents: 0 });
+    polls
+}
+
 impl NodeHandle {
     pub fn start(params: NodeParams, sink: impl NodeSink) -> Result<Self, NodeError> {
         std::fs::create_dir_all(&params.data_dir).map_err(NodeError::Io)?;
@@ -403,25 +552,52 @@ impl NodeHandle {
                 params.tcp_fallback_relay
             )));
         }
+        // ---- 通道 socket:Unix = 逐地址绑定池(G2);Windows = wildcard 主/副口 ----
+        // 失败语义(spec):单地址绑定失败仅跳过;主口逐地址全失败回落
+        // wildcard(一期形态,节点仍可用),wildcard 主口绑定失败才是启动失败
+        #[cfg(not(windows))]
+        let pool = {
+            let ifaces = crate::ifaddr::direct_path_ifaces();
+            let mut primary = bind_group(&ifaces, params.bind_port);
+            let mut secondary;
+            if primary.is_empty() {
+                // 底线兜底(官方同款):全地址绑定失败(含枚举为空)→ wildcard
+                // 主口,绑定失败即启动失败(与旧实现一致);回落态副口同为
+                // wildcard(一期形态),绑定失败仅告警不阻断
+                let w = UdpSocket::bind(("0.0.0.0", params.bind_port)).map_err(NodeError::Io)?;
+                let _ = w.set_nonblocking(true);
+                primary.push(BoundSock { sock: w, ifname: String::new() });
+                secondary = Vec::new();
+                match transport::bind_secondary(rand::random::<u32>) {
+                    Some(s) => {
+                        let _ = s.set_nonblocking(true);
+                        secondary.push(BoundSock { sock: s, ifname: String::new() });
+                    }
+                    None => eprintln!("[node] 副口绑定失败(1000 次尝试),暂无副口通道"),
+                }
+            } else {
+                secondary = build_secondary_group(&ifaces);
+                if secondary.is_empty() {
+                    eprintln!("[node] 副口整组绑定失败,暂无副口通道");
+                }
+            }
+            BoundPool { planet_port: params.bind_port, primary, secondary }
+        };
+        #[cfg(windows)]
         let udp = UdpSocket::bind(("0.0.0.0", params.bind_port)).map_err(NodeError::Io)?;
         // 副口:随机绑一个(20000-65500),失败仅告警不阻断——主口照常,离线 120s
         // 后由驱动 tick 重试换绑(对齐官方 allowSecondaryPort 默认行为)
+        #[cfg(windows)]
         let secondary = transport::bind_secondary(rand::random::<u32>);
+        #[cfg(windows)]
         if secondary.is_none() {
             eprintln!("[node] 副口绑定失败(1000 次尝试),暂无副口通道");
         }
-        // Unix:非阻塞 socket,驱动线程 poll 排空;Windows:阻塞 socket + 读超时,
-        // 收包由独立读线程负责(见 run_udp_reader)
-        #[cfg(not(windows))]
-        udp.set_nonblocking(true).map_err(NodeError::Io)?;
+        // Windows:阻塞 socket + 读超时,收包由独立读线程负责(见 run_udp_reader)
         #[cfg(windows)]
         udp.set_read_timeout(Some(Duration::from_millis(UDP_READ_TIMEOUT_MS)))
             .map_err(NodeError::Io)?;
-        // 副口同样按平台设收包模式(与主口一致)
-        #[cfg(not(windows))]
-        if let Some(sec) = &secondary {
-            sec.set_nonblocking(true).map_err(NodeError::Io)?;
-        }
+        // 副口同样按读超时模式(与主口一致)
         #[cfg(windows)]
         if let Some(sec) = &secondary {
             sec.set_read_timeout(Some(Duration::from_millis(UDP_READ_TIMEOUT_MS)))
@@ -479,6 +655,14 @@ impl NodeHandle {
         let udp_tx_sec = udp_tx.clone();
         // TCP 状态机初值:relay 已配置即 Idle(等待 tick 触发),否则 Disabled
         let tcp_state_init = if relay.is_some() { TcpTunnelState::Idle } else { TcpTunnelState::Disabled };
+        #[cfg(not(windows))]
+        let transport_pub = Mutex::new(TransportInfo {
+            primary_port: pool.primary_port(),
+            secondary_port: pool.secondary_port(),
+            tcp: tcp_state_init,
+            relay,
+        });
+        #[cfg(windows)]
         let transport_pub = Mutex::new(TransportInfo {
             primary_port: udp.local_addr().map(|a| a.port()).unwrap_or(params.bind_port),
             secondary_port: secondary
@@ -495,8 +679,12 @@ impl NodeHandle {
                 params.planet_file.clone(),
                 params.identity_dir.clone(),
             ),
+            #[cfg(windows)]
             udp,
+            #[cfg(windows)]
             secondary,
+            #[cfg(not(windows))]
+            pool,
             frame_out: frame_tx,
             frame_in: frame_in_tx,
             event_out: event_tx,
@@ -945,8 +1133,6 @@ fn panic_msg(p: Box<dyn std::any::Any + Send>) -> String {
 /// (shutdown 的顺序保证)。
 unsafe fn run_driver(mut d: Driver) {
     let inner = unsafe { &*d.inner };
-    #[cfg(not(windows))]
-    let udp_fd = inner.udp.as_raw_fd();
     let mut last_mcast_ms: i64 = i64::MIN / 4; // 首圈立即做一次订阅
     let mut last_health_ms: i64 = i64::MIN / 4; // 首圈立即做一次巡检
     let mut last_transport_ms: i64 = i64::MIN / 4; // 首圈立即做一次通道巡检
@@ -959,18 +1145,13 @@ unsafe fn run_driver(mut d: Driver) {
     let mut current_networks: Vec<u64> = Vec::new();
     #[cfg(not(windows))]
     let mut buf = [0u8; PHY_BUF];
-    // 副口 fd:换绑时由通道 tick 原地更新;缺省 -1(poll 忽略负 fd)
+    // poll 数组 = 池内全部 socket fd(主口组 + 副口组,BoundPool::all 顺序)
+    // + 末位唤醒管道;池变化时同一 tick 内先改池再重建(红线:绝不 poll 已
+    // 关闭 fd)。POLLERR/POLLNVAL 日志去重同款:状态保持时只报一次
     #[cfg(not(windows))]
-    let mut secondary_fd: RawFd = inner.secondary.as_ref().map_or(-1, |s| s.as_raw_fd());
+    let mut polls = build_polls(inner, d.wake_rd.as_raw_fd());
     #[cfg(not(windows))]
-    let mut polls = [
-        libc::pollfd { fd: udp_fd, events: libc::POLLIN, revents: 0 },
-        libc::pollfd { fd: secondary_fd, events: libc::POLLIN, revents: 0 },
-        libc::pollfd { fd: d.wake_rd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-    ];
-    // POLLERR/POLLNVAL 日志去重:状态保持时只报一次,避免忙转刷屏
-    #[cfg(not(windows))]
-    let mut poll_reported = [false; 3];
+    let mut poll_reported = vec![false; polls.len()];
     // processVirtualNetworkFrame 普通错误(非 FATAL)的 stderr 去重,同上
     let mut pvnf_err_reported = false;
     // poll/recv_timeout 的预期返回时刻(睡眠唤醒检测:实际时刻晚于它
@@ -1105,80 +1286,133 @@ unsafe fn run_driver(mut d: Driver) {
             if online {
                 last_online_ms = now;
             }
-            // 副口换绑:持续离线 → 关旧绑新(撞活流;online 即停,直到再次离线)
-            if !online && now - last_online_ms > transport::SECONDARY_REBIND_AFTER_MS {
-                let old = unsafe { (*d.inner).secondary.take() };
-                drop(old);
-                let sec = transport::bind_secondary(rand::random::<u32>);
-                #[cfg(not(windows))]
-                {
-                    // 成败都同步 polls:成功指到新 fd,失败落回 -1(否则 poll
-                    // 盯着已关闭的旧 fd 必报 POLLNVAL,驱动线程退出)
-                    secondary_fd = sec.as_ref().map_or(-1, |s| s.as_raw_fd());
-                    polls[1].fd = secondary_fd;
-                    if let Some(s) = &sec {
-                        let _ = s.set_nonblocking(true);
-                        // 新口起点干净:清掉旧 fd 残留的已报状态,避免挡掉新口首次 ERR 日志
-                        poll_reported[1] = false;
+            #[cfg(not(windows))]
+            unsafe {
+                // 副口换绑(离线 >120s):一期语义不变(撞活流;online 即停,
+                // 直到再次离线),换绑对象从单个 wildcard 变为副口整组(同地址
+                // 集 × 新随机端口);回落态保持一期 wildcard 形态
+                if !online && now - last_online_ms > transport::SECONDARY_REBIND_AFTER_MS {
+                    for b in std::mem::take(&mut (*d.inner).pool.secondary) {
+                        drop(b);
                     }
-                }
-                // Windows:停旧读线程(own=false)→ 拉起新读线程;返回保留给
-                // Inner 的原 socket 供 wire_send
-                #[cfg(windows)]
-                let sec = spawn_secondary_reader(&d, sec);
-                // Inner.secondary 仅驱动线程触达:换绑经裸指针写入;写入后本
-                // 块内的读取同样走 (*d.inner)(外层 inner 共享引用只作只读便利用)
-                unsafe {
-                    (*d.inner).secondary = sec;
-                    let ev = match (*d.inner).secondary.as_ref() {
-                        Some(s) => format!("secondary rebound udp/{}", port_of(s)),
-                        None => "secondary rebind failed".into(),
+                    let ifaces = crate::ifaddr::direct_path_ifaces();
+                    let group = if (*d.inner).pool.is_fallback() {
+                        match transport::bind_secondary(rand::random::<u32>) {
+                            Some(s) => {
+                                let _ = s.set_nonblocking(true);
+                                vec![BoundSock { sock: s, ifname: String::new() }]
+                            }
+                            None => Vec::new(),
+                        }
+                    } else if ifaces.is_empty() {
+                        Vec::new()
+                    } else {
+                        build_secondary_group(&ifaces)
                     };
-                    // 快照「clone-改-写回」:单次短锁,查询线程要么读到旧值要么
-                    // 读到新值,不见中间态
+                    if group.is_empty() {
+                        eprintln!("[node] 副口整组换绑失败,暂无副口通道");
+                    }
+                    (*d.inner).pool.secondary = group;
+                    // 池变更与 poll 数组重建同一 tick,先改池再重建(红线)
+                    polls = build_polls(&*d.inner, d.wake_rd.as_raw_fd());
+                    poll_reported = vec![false; polls.len()];
+                    // 快照「clone-改-写回」:查询线程只见前后态不见中间态
                     let mut snap_guard = (*d.inner).transport_pub.lock().unwrap();
                     let mut snap = snap_guard.clone();
-                    snap.secondary_port =
-                        (*d.inner).secondary.as_ref().map(port_of).filter(|p| *p != 0);
+                    snap.secondary_port = (*d.inner).pool.secondary_port();
                     *snap_guard = snap;
                     drop(snap_guard);
-                    let _ = (*d.inner).event_out.send(NodeEvent::TransportChanged(ev));
+                    let _ = (*d.inner).event_out.send(NodeEvent::TransportChanged(
+                        match (*d.inner).pool.secondary.first() {
+                            Some(b) => format!("secondary rebound udp/{}", b.addr().port()),
+                            None => "secondary rebind failed".into(),
+                        },
+                    ));
+                }
+                // directPaths:广告池实际绑定地址(v4+v6,各带其端口,官方
+                // Binder 双栈同款);回落态 wildcard 0.0.0.0 不可广告 → 退回
+                // 枚举地址(一期同款)。单地址被核心拒收(scope 不收等)只记
+                // 日志跳过,不影响其余地址(官方同款宽容)
+                let bound = (*d.inner).pool.bound_addrs();
+                let addrs = if bound.is_empty() {
+                    crate::ifaddr::direct_path_addrs(
+                        (*d.inner).pool.primary_port(),
+                        (*d.inner).pool.secondary_port(),
+                    )
+                } else {
+                    bound
+                };
+                if addrs.is_empty() {
+                    eprintln!("[node] directPaths: 无可广告地址,保留上一轮灌注结果");
+                } else {
+                    zt::ZT_Node_clearLocalInterfaceAddresses(d.node);
+                    let mut rejected = 0usize;
+                    for a in &addrs {
+                        let ss = sa::to_sockaddr_storage(a, None);
+                        if zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) == 0 {
+                            rejected += 1;
+                        }
+                    }
+                    if rejected > 0 {
+                        eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
+                    }
                 }
             }
-            // directPaths 重灌(官方 Binder refresh 同款:clear + 逐地址 add)。
-            // 顺序在副口换绑之后:换绑出了新副口端口,本轮即广告新端口。
-            // 单个地址被核心拒收(scope 不收等)不影响其余地址(官方同款
-            // 宽容);拒收计数打日志:LAN 发现不通时,排障第一步就是确认
-            // 灌进去的地址有没有被核心收下
-            let primary_port = inner.udp.local_addr().map(|a| a.port()).unwrap_or(0);
-            let sec_port = (*d.inner)
-                .secondary
-                .as_ref()
-                .and_then(|s| s.local_addr().ok())
-                .map(|a| a.port());
-            let addrs = crate::ifaddr::direct_path_addrs(primary_port, sec_port);
+            #[cfg(windows)]
+            {
+                // 副口换绑(wildcard,一期语义不变):持续离线 → 关旧绑新
+                if !online && now - last_online_ms > transport::SECONDARY_REBIND_AFTER_MS {
+                    let old = unsafe { (*d.inner).secondary.take() };
+                    drop(old);
+                    let sec = transport::bind_secondary(rand::random::<u32>);
+                    // Windows:停旧读线程(own=false)→ 拉起新读线程;返回保留
+                    // 给 Inner 的原 socket 供 wire_send
+                    let sec = spawn_secondary_reader(&d, sec);
+                    unsafe {
+                        (*d.inner).secondary = sec;
+                        let ev = match (*d.inner).secondary.as_ref() {
+                            Some(s) => format!("secondary rebound udp/{}", port_of(s)),
+                            None => "secondary rebind failed".into(),
+                        };
+                        let mut snap_guard = (*d.inner).transport_pub.lock().unwrap();
+                        let mut snap = snap_guard.clone();
+                        snap.secondary_port =
+                            (*d.inner).secondary.as_ref().map(port_of).filter(|p| *p != 0);
+                        *snap_guard = snap;
+                        drop(snap_guard);
+                        let _ = (*d.inner).event_out.send(NodeEvent::TransportChanged(ev));
+                    }
+                }
+                // directPaths(一期同款:枚举地址 × 主/副口端口;Windows 通道
+                // 仍是 v4 wildcard,逐地址绑定归三期)
+                let primary_port = inner.udp.local_addr().map(|a| a.port()).unwrap_or(0);
+                let sec_port = (*d.inner)
+                    .secondary
+                    .as_ref()
+                    .and_then(|s| s.local_addr().ok())
+                    .map(|a| a.port());
+                let addrs = crate::ifaddr::direct_path_addrs(primary_port, sec_port);
+                if addrs.is_empty() {
+                    eprintln!("[node] directPaths: 接口枚举无地址,保留上一轮灌注结果");
+                } else {
+                    unsafe { zt::ZT_Node_clearLocalInterfaceAddresses(d.node) };
+                    let mut rejected = 0usize;
+                    for a in &addrs {
+                        let ss = sa::to_sockaddr_storage(a, None);
+                        if unsafe { zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) } == 0 {
+                            rejected += 1;
+                        }
+                    }
+                    if rejected > 0 {
+                        eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
+                    }
+                }
+            }
             // 物理豁免集随 DHCP/地址变化刷新;空集同样保留旧值(getifaddrs
             // 瞬态失败时清空会把物理 LAN 直连误杀整整一个周期)
             let phys = crate::ifaddr::physical_v4_nets();
             if !phys.is_empty() {
                 (*d.inner).phys_nets = phys;
-            }
-            // 枚举为空多半是 getifaddrs 瞬态失败:此时清空不重灌会让 LAN 发现
-            // 静默降级整整一个 30s 周期,与失败语义「记日志跳过」相悖,直接保留旧集
-            if addrs.is_empty() {
-                eprintln!("[node] directPaths: 接口枚举无地址,保留上一轮灌注结果");
-            } else {
-                unsafe { zt::ZT_Node_clearLocalInterfaceAddresses(d.node) };
-                let mut rejected = 0usize;
-                for a in &addrs {
-                    let ss = sa::to_sockaddr_storage(a, None);
-                    if unsafe { zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) } == 0 {
-                        rejected += 1;
-                    }
-                }
-                if rejected > 0 {
-                    eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
-                }
             }
         }
         // TCP 隧道触发/回退:独立 2.5s 周期(TCP_RETRY_THROTTLE_MS)。不挂在上面
@@ -1344,82 +1578,63 @@ unsafe fn run_driver(mut d: Driver) {
         }
         #[cfg(not(windows))]
         {
-            // poll:主口 UDP / 副口 UDP / 唤醒;最长等到位下一次后台任务
+            // poll:池内全部 socket + 唤醒管道;最长等到位下一次后台任务。
+            // socks 与 polls 前 socks.len() 个条目按索引一一对应(见 build_polls)
+            let socks = inner.pool.all();
+            let wake_idx = socks.len();
             let timeout = ((d.deadline - now_ms()).clamp(1, i64::from(POLL_MAX_MS))) as i32;
             expected_wake_ms = now_ms() + i64::from(timeout);
-            let n = unsafe { libc::poll(polls.as_mut_ptr(), 3, timeout) };
-            if n > 0 && polls[0].revents & libc::POLLIN != 0 {
-                // 排空当前可读包;每包都可能推进 deadline
-                loop {
-                    match inner.udp.recv_from(&mut buf) {
-                        Ok((len, from)) if len > 0 => {
-                            // UDP 存活计时(通道 tick 判 TCP 隧道触发/回退用):
-                            // 只认 roots 来源,互联网噪声不刷新
-                            if transport::is_udp_alive_source(&inner.udp_alive_sources, &from) {
-                                inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
+            let n = unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, timeout) };
+            if n > 0 {
+                for (i, b) in socks.iter().enumerate() {
+                    if polls[i].revents & libc::POLLIN == 0 {
+                        continue;
+                    }
+                    // 排空该 socket 当前可读包;每包以收包 socket 自身 fd 为
+                    // localSocket 喂核心——(远端地址, localSocket) 是路径身份
+                    // 二元组,池化后「从哪个接口收到」进入身份,对端探测回包
+                    // 得以精确锚定接口(G2 路径身份精度)
+                    loop {
+                        match b.sock.recv_from(&mut buf) {
+                            Ok((len, from)) if len > 0 => {
+                                // UDP 存活计时(通道 tick 判 TCP 隧道触发/回退
+                                // 用):只认 roots 来源,互联网噪声不刷新
+                                if transport::is_udp_alive_source(&inner.udp_alive_sources, &from)
+                                {
+                                    inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
+                                }
+                                let sa = sa::to_sockaddr_storage(&from, None);
+                                let mut dl: i64 = 0;
+                                let _ = unsafe {
+                                    zt::ZT_Node_processWirePacket(
+                                        d.node,
+                                        std::ptr::null_mut(),
+                                        now_ms() as _,
+                                        b.id(),
+                                        &sa,
+                                        buf.as_ptr() as *const _,
+                                        len as _,
+                                        &mut dl,
+                                    )
+                                };
+                                if dl > 0 && dl < d.deadline {
+                                    d.deadline = dl;
+                                }
                             }
-                            let sa = sa::to_sockaddr_storage(&from, None);
-                            let mut dl: i64 = 0;
-                            let _ = unsafe {
-                                zt::ZT_Node_processWirePacket(
-                                    d.node,
-                                    std::ptr::null_mut(),
-                                    now_ms() as _,
-                                    i64::from(udp_fd),
-                                    &sa,
-                                    buf.as_ptr() as *const _,
-                                    len as _,
-                                    &mut dl,
-                                )
-                            };
-                            if dl > 0 && dl < d.deadline {
-                                d.deadline = dl;
-                            }
+                            _ => break,
                         }
-                        _ => break,
                     }
                 }
-            }
-            if n > 0 && polls[1].revents & libc::POLLIN != 0 {
-                // 副口排空:与主口同款收包循环,socket/localSocket 换副口值
-                // (换绑后 secondary 与 polls[1].fd 同 tick 内一致更新)
-                while let Some(s) = inner.secondary.as_ref() {
-                    match s.recv_from(&mut buf) {
-                        Ok((len, from)) if len > 0 => {
-                            // UDP 存活计时(与主口同款,只认 roots 来源)
-                            if transport::is_udp_alive_source(&inner.udp_alive_sources, &from) {
-                                inner.last_global_rx_ms.store(now_ms(), Ordering::Relaxed);
-                            }
-                            let sa = sa::to_sockaddr_storage(&from, None);
-                            let mut dl: i64 = 0;
-                            let _ = unsafe {
-                                zt::ZT_Node_processWirePacket(
-                                    d.node,
-                                    std::ptr::null_mut(),
-                                    now_ms() as _,
-                                    i64::from(secondary_fd),
-                                    &sa,
-                                    buf.as_ptr() as *const _,
-                                    len as _,
-                                    &mut dl,
-                                )
-                            };
-                            if dl > 0 && dl < d.deadline {
-                                d.deadline = dl;
-                            }
-                        }
-                        _ => break,
-                    }
+                if polls[wake_idx].revents & libc::POLLIN != 0 {
+                    let mut b = [0u8; 64];
+                    let _ =
+                        unsafe { libc::read(polls[wake_idx].fd, b.as_mut_ptr() as *mut _, b.len()) };
                 }
-            }
-            if n > 0 && polls[2].revents & libc::POLLIN != 0 {
-                let mut b = [0u8; 64];
-                let _ = unsafe { libc::read(polls[2].fd, b.as_mut_ptr() as *mut _, b.len()) };
             }
             // POLLERR/POLLNVAL:fd 级异常,两者后果天差地别。NVAL = fd 无效
-            // (节点已不可用,置 running=false 并退出驱动线程防忙转);ERR 多为
-            // 暂态(如 ICMP 差错),**只打 stderr 日志,不发 Fatal** —— 上层把
-            // Fatal 视为停机,一次暂态 ERR 不应冻结设备面。日志按状态保持去重。
+            // (池/数组失步才会发生,属实现缺陷,置 running=false 退出防忙转);
+            // ERR 多为暂态(如 ICMP 差错),只打 stderr 日志,不发 Fatal。日志
+            // 按状态保持去重(重建 polls 时随数组一并复位)
             for (i, p) in polls.iter().enumerate() {
                 let err = p.revents & libc::POLLERR != 0;
                 let nval = p.revents & libc::POLLNVAL != 0;
@@ -1427,10 +1642,10 @@ unsafe fn run_driver(mut d: Driver) {
                     poll_reported[i] = false;
                     continue;
                 }
-                let what = match i {
-                    0 => "主口",
-                    1 => "副口",
-                    _ => "唤醒管道",
+                let what = if i < wake_idx {
+                    format!("池 socket({})", socks[i].ifname)
+                } else {
+                    "唤醒管道".to_string()
                 };
                 let kind = if nval { "POLLNVAL(fd 无效)" } else { "POLLERR(多为暂态,已忽略)" };
                 if !poll_reported[i] {
@@ -1739,14 +1954,26 @@ unsafe extern "C" fn wire_send(
     // TCP 隧道状态(仅驱动线程读写):Established 时 global IPv4 出包镜像入隧道
     let tcp_open = inner.tcp_state == TcpTunnelState::Established;
     let plan = transport::plan_wire(local_socket, tcp_open, addr);
-    // 发送 socket 全集与对应的 localSocket 身份值(过渡态:主口 + 副口;
-    // Task 3 换为逐地址绑定池全集)。仅驱动线程触达(回调发生在驱动线程
-    // process* 内),无并发
-    let mut socks: Vec<&UdpSocket> = vec![&inner.udp];
-    if let Some(s) = &inner.secondary {
-        socks.push(s);
-    }
-    let ids: Vec<i64> = socks.iter().map(|s| sock_id(s)).collect();
+    // 发送 socket 全集与对应的 localSocket 身份值(主口组 + 副口组;wildcard
+    // 回落条目也是组员)。仅驱动线程触达(回调发生在驱动线程 process* 内),
+    // 无并发;Windows 维持主口 + 副口 wildcard 旧形态
+    #[cfg(not(windows))]
+    let (socks, ids): (Vec<&UdpSocket>, Vec<i64>) = {
+        let all = inner.pool.all();
+        (
+            all.iter().map(|b| &b.sock).collect(),
+            all.iter().map(|b| b.id()).collect(),
+        )
+    };
+    #[cfg(windows)]
+    let (socks, ids): (Vec<&UdpSocket>, Vec<i64>) = {
+        let mut s = vec![&inner.udp];
+        if let Some(sec) = &inner.secondary {
+            s.push(sec);
+        }
+        let ids = s.iter().map(|sock| sock_id(sock)).collect();
+        (s, ids)
+    };
     // 返回语义 = 官方「任一路成功即 0」:冗余通道互不连坐,全部失败才报 -1
     // 让核心按路径失败处理
     let mut sent = false;
@@ -1927,7 +2154,9 @@ fn sock_id(s: &UdpSocket) -> i64 {
     }
 }
 
-/// socket 本地端口(取不到时 0,快照侧以 0 视为无效端口)。
+/// socket 本地端口(取不到时 0,快照侧以 0 视为无效端口)。仅 Windows 分支
+/// 消费(Unix 快照改走 BoundPool::primary_port/secondary_port)
+#[cfg(windows)]
 fn port_of(s: &UdpSocket) -> u16 {
     s.local_addr().map(|a| a.port()).unwrap_or(0)
 }
