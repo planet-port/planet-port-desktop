@@ -94,7 +94,7 @@ pub fn bind_secondary(mut rng: impl FnMut() -> u32) -> Option<UdpSocket> {
 /// - localSocket ∈ {0, -1, TCP 哨兵}:核心不指定(或遗留哨兵)→ 该行星
 ///   绑定 socket 全集各发一份(udpSendAll;核心探测 HELLO 固定传 -1,见
 ///   Peer.cpp sendHELLO)。TCP 哨兵归入 All 而非隧道:隧道收包已改喂 -1
-///   (Task 5,OneService.cpp:3769 语义),核心不会再经新路径学到哨兵,
+///   (OneService.cpp:3769 语义),核心不会再经新路径学到哨兵,
 ///   它只可能来自旧持久化路径(peers.d 残留),官方语义下这类路径的后续
 ///   包本就走全部 UDP socket(keepalive 打通任一 UDP 即自然 fail-forward);
 /// - 其它正值:核心指定的 socket → 精确单发(数据包不冗余,冗余只发生在
@@ -201,8 +201,8 @@ pub mod codec {
                     return Ok(frames);
                 }
                 let mlen = u16::from_be_bytes([self.buf[3], self.buf[4]]) as usize;
+                // HELLO:载荷 4B 版本,总长 9 = 5B 帧头 + 4B;故独立于 7..=MAX_FRAME 的常规帧区间
                 if mlen == 4 {
-                    // HELLO:5B 头 + 4B 版本
                     if self.buf.len() < 9 {
                         return Ok(frames);
                     }

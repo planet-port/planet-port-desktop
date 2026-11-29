@@ -70,13 +70,10 @@ use crate::state::{zt_obj, StateStore};
 use crate::transport::{self, TransportInfo, TcpTunnelState};
 use zt_sys as zt;
 
-/// 物理 recv 缓冲:ZT_MAX_PHYSPAYLOAD + ZT_MAX_HEADROOM
 const PHY_BUF: usize = (zt::ZT_MAX_PHYSPAYLOAD + zt::ZT_MAX_HEADROOM) as usize;
-/// 组播订阅扫描周期(ms)
 const MCAST_SCAN_MS: i64 = 5000;
 /// 设备健康巡检周期(ms):驱动线程以此节拍回调 sink.on_tick
 const HEALTH_TICK_MS: i64 = 10_000;
-/// poll 单次阻塞上限(ms)
 #[cfg(not(windows))]
 const POLL_MAX_MS: i32 = 500;
 /// 唤醒等待上限(ms):Windows 无 poll,recv_timeout 等价原 poll 阻塞上限
@@ -152,7 +149,6 @@ impl std::fmt::Display for NodeError {
 
 impl std::error::Error for NodeError {}
 
-/// 核心 rc -> Result;非 OK 时把真实错误码报给调用方(不再吞成 Ok)。
 fn rc_to_err(what: &str, rc: zt::ZT_ResultCode) -> Result<(), NodeError> {
     if rc == zt::ZT_ResultCode_ZT_RESULT_OK {
         return Ok(());
@@ -640,7 +636,6 @@ impl NodeHandle {
                 params.tcp_fallback_relay
             )));
         }
-        // ---- 通道 socket:Unix = 逐地址绑定池(G2);Windows = wildcard 主/副口 ----
         // 失败语义(spec):单地址绑定失败仅跳过;主口逐地址全失败回落
         // wildcard(一期形态,节点仍可用),wildcard 主口绑定失败才是启动失败
         #[cfg(not(windows))]
@@ -689,7 +684,6 @@ impl NodeHandle {
         #[cfg(windows)]
         udp.set_read_timeout(Some(Duration::from_millis(UDP_READ_TIMEOUT_MS)))
             .map_err(NodeError::Io)?;
-        // 副口同样按读超时模式(与主口一致)
         #[cfg(windows)]
         if let Some(sec) = &secondary {
             sec.set_read_timeout(Some(Duration::from_millis(UDP_READ_TIMEOUT_MS)))
@@ -923,7 +917,6 @@ impl NodeHandle {
                 let _ = w.send(1);
             }) as Box<dyn Fn() + Send>
         };
-        // 回调出口通道与 sink 一并交给驱动线程消费(事件送达 = on_event/on_net_config)
         let driver = Driver {
             node,
             inner,
@@ -1116,7 +1109,7 @@ impl NodeHandle {
         self.inner().cmd_tx.send(make(tx)).map_err(|_| {
             NodeError::DataStoreFailed("驱动线程已退出".into())
         })?;
-        // 唤醒 poll,让命令立即被处理
+        // 立即唤醒 poll,命令当拍处理而非等下一个 poll tick(上限 500ms)
         self.inner().wake();
         rx.recv().map_err(|_| NodeError::DataStoreFailed("驱动线程已退出(命令无应答)".into()))?
     }
@@ -1382,8 +1375,8 @@ unsafe fn run_driver(mut d: Driver) {
             {
                 let ifaces = crate::ifaddr::direct_path_ifaces();
                 if ifaces.is_empty() {
-                    // 枚举失败/为空:保留现有池与 directPaths 不动(与一期
-                    // d3a64de 守卫同语义,getifaddrs 瞬态失败不得清空一整个周期)
+                    // 枚举失败/为空:保留现有池与 directPaths 不动
+                    // (getifaddrs 瞬态失败不得清空一整个周期)
                     eprintln!("[node] 通道巡检:接口枚举无地址,池与 directPaths 保持不动");
                 } else {
                     unsafe {
@@ -1409,9 +1402,9 @@ unsafe fn run_driver(mut d: Driver) {
                             ));
                         }
                         // directPaths:广告池实际绑定地址(v4+v6,各带其端口);
-                        // 回落态 wildcard 0.0.0.0 不可广告 → 退回枚举地址(一期
-                        // 同款)。拒收计数打日志:LAN 发现不通时,排障第一步就
-                        // 是确认灌进去的地址有没有被核心收下
+                        // 回落态 wildcard 0.0.0.0 不可广告 → 退回枚举地址。
+                        // 拒收计数打日志:LAN 发现不通时,排障第一步就是确认
+                        // 灌进去的地址有没有被核心收下
                         let bound = (*d.inner).pool.bound_addrs();
                         let addrs = if bound.is_empty() {
                             crate::ifaddr::direct_path_addrs(
@@ -1441,7 +1434,7 @@ unsafe fn run_driver(mut d: Driver) {
             }
             #[cfg(windows)]
             {
-                // 副口换绑(wildcard,一期语义不变):持续离线 → 关旧绑新
+                // 副口换绑(wildcard):持续离线 → 关旧绑新
                 if !online && now - last_online_ms > transport::SECONDARY_REBIND_AFTER_MS {
                     let old = unsafe { (*d.inner).secondary.take() };
                     drop(old);
@@ -1464,8 +1457,8 @@ unsafe fn run_driver(mut d: Driver) {
                         let _ = (*d.inner).event_out.send(NodeEvent::TransportChanged(ev));
                     }
                 }
-                // directPaths(一期同款:枚举地址 × 主/副口端口;Windows 通道
-                // 仍是 v4 wildcard,逐地址绑定归三期)
+                // directPaths(枚举地址 × 主/副口端口;Windows 通道仍是
+                // v4 wildcard,逐地址绑定归三期)
                 let primary_port = inner.udp.local_addr().map(|a| a.port()).unwrap_or(0);
                 let sec_port = (*d.inner)
                     .secondary
@@ -1539,7 +1532,6 @@ unsafe fn run_driver(mut d: Driver) {
                 return;
             }
         }
-        // 网络配置回调 → 维护已 join 集合 + 送达 sink
         while let Ok((nwid, op, cfg)) = d.netcfg_rx.try_recv() {
             match op {
                 NetConfigOp::Up | NetConfigOp::ConfigUpdate => {
@@ -1570,7 +1562,6 @@ unsafe fn run_driver(mut d: Driver) {
                 return;
             }
         }
-        // 事件 → sink
         while let Ok(ev) = d.event_rx.try_recv() {
             if call_sink(&mut d.sink, &inner.running, "on_event", |s| s.on_event(ev)).is_none() {
                 return;
@@ -1741,7 +1732,6 @@ unsafe fn run_driver(mut d: Driver) {
         }
         #[cfg(windows)]
         {
-            // UDP 读线程投递的物理包 → processWirePacket;每包都可能推进 deadline
             while let Ok((pkt, from, sock_id)) = d.udp_rx.try_recv() {
                 if pkt.is_empty() {
                     continue;
@@ -2065,7 +2055,7 @@ unsafe extern "C" fn wire_send(
     let mut sent = false;
     for route in &plan.udp {
         match route {
-            // 二期起 plan_wire 不再产出;变体保留(Task 5 后哨兵走 All)
+            // plan_wire 已不产出该变体(哨兵按 All 容忍),保留以穷尽匹配
             transport::WireRoute::Tcp => {}
             transport::WireRoute::All => {
                 for s in &socks {
@@ -2150,7 +2140,7 @@ unsafe extern "C" fn vnet_config(
         return 0;
     }
     let inner = &*(uptr as *const Inner);
-    // 拷贝后经通道交驱动线程转 sink(Task 3);回调内不得调用 node 方法(死锁)
+    // 拷贝后经通道交驱动线程转 sink;回调内不得调用 node 方法(死锁)
     let op = match op {
         zt::ZT_VirtualNetworkConfigOperation_ZT_VIRTUAL_NETWORK_CONFIG_OPERATION_UP => NetConfigOp::Up,
         zt::ZT_VirtualNetworkConfigOperation_ZT_VIRTUAL_NETWORK_CONFIG_OPERATION_CONFIG_UPDATE => {
@@ -2178,7 +2168,6 @@ unsafe extern "C" fn on_event(
         return;
     }
     let inner = &*(uptr as *const Inner);
-    // 映射:UP/DOWN/ONLINE/OFFLINE/IDENTITY_COLLISION;TRACE/REMOTE_TRACE 忽略
     let mapped = match ev {
         zt::ZT_Event_ZT_EVENT_UP => Some(NodeEvent::Up),
         zt::ZT_Event_ZT_EVENT_ONLINE => Some(NodeEvent::Online),

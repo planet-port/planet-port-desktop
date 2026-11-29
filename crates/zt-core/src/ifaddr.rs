@@ -265,7 +265,6 @@ fn usable_direct_path_ip6(ip: Ipv6Addr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_documentation {
         return false;
     }
-    // 链路本地 fe80::/10
     if o[0] == 0xfe && (o[1] & 0xc0) == 0x80 {
         return false;
     }
