@@ -70,6 +70,25 @@ pub struct IpNet {
     pub prefix: u8,
 }
 
+impl IpNet {
+    /// 地址是否落在本网段内(prefix 钳制到合法上限;跨族恒 false)。
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        match (self.addr, ip) {
+            (IpAddr::V4(net), IpAddr::V4(addr)) => {
+                let p = u32::from(self.prefix).min(32);
+                let mask = if p == 0 { 0 } else { u32::MAX << (32 - p) };
+                u32::from(net) & mask == u32::from(addr) & mask
+            }
+            (IpAddr::V6(net), IpAddr::V6(addr)) => {
+                let p = u128::from(self.prefix).min(128);
+                let mask = if p == 0 { 0 } else { u128::MAX << (128 - p) };
+                u128::from(net) & mask == u128::from(addr) & mask
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedRoute {
     pub target: IpNet,

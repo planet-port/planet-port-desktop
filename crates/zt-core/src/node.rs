@@ -239,6 +239,10 @@ struct Inner {
     pub(crate) last_global_rx_ms: AtomicI64,
     /// UDP 存活判定合法来源(planet roots;空=任意 global IPv4,旧行为)
     pub(crate) udp_alive_sources: Vec<SocketAddr>,
+    /// 已 join 网络的托管地址段(nwid → assigned):pathCheck 判 ZT-over-ZT
+    /// 用。仅驱动线程写(netcfg 消费处)/读(path_check 回调,回调发生在
+    /// 驱动线程的 process* 内),无并发
+    pub(crate) managed_nets: std::collections::HashMap<u64, Vec<crate::config::IpNet>>,
     /// TCP 兜底 relay 地址(None=未配置,状态机停在 Disabled)
     pub(crate) relay: Option<SocketAddr>,
     /// TCP 隧道状态机(仅驱动线程读写;对外经 transport_pub 快照)
@@ -476,6 +480,7 @@ impl NodeHandle {
             sec_reader_running: None,
             last_global_rx_ms: AtomicI64::new(0),
             udp_alive_sources: params.udp_alive_sources,
+            managed_nets: std::collections::HashMap::new(),
             relay,
             tcp_state: tcp_state_init,
             tcp_cmd_tx,
@@ -489,7 +494,7 @@ impl NodeHandle {
             virtualNetworkFrameFunction: Some(vnet_frame),
             virtualNetworkConfigFunction: Some(vnet_config),
             eventCallback: Some(on_event),
-            pathCheckFunction: None,
+            pathCheckFunction: Some(path_check),
             pathLookupFunction: None,
         };
         // ZT_Node_Config 指针必须非 NULL(全零即可)
@@ -1178,9 +1183,11 @@ unsafe fn run_driver(mut d: Driver) {
                     if !current_networks.contains(&nwid) {
                         current_networks.push(nwid);
                     }
+                    (*d.inner).managed_nets.insert(nwid, cfg.assigned.clone());
                 }
                 NetConfigOp::Down | NetConfigOp::Destroy => {
                     current_networks.retain(|&x| x != nwid);
+                    (*d.inner).managed_nets.remove(&nwid);
                 }
             }
             if call_sink(&mut d.sink, &inner.running, "on_net_config", |s| {
@@ -1801,6 +1808,32 @@ unsafe extern "C" fn on_event(
     if let Some(e) = mapped {
         let _ = inner.event_out.send(e);
     }
+}
+
+/// pathCheckFunction:远端地址落在任一已 join 网络的托管网段内 → 拒绝(0),
+/// 防 ZT 流量走 ZT 隧道递归。官方同款只看 assigned 地址(含 netmask),
+/// 不扫 managed routes。与 netcfg 消费同在驱动线程,无并发。
+unsafe extern "C" fn path_check(
+    _n: *mut zt::ZT_Node,
+    uptr: *mut core::ffi::c_void,
+    _t: *mut core::ffi::c_void,
+    _ztaddr: u64,
+    _local_socket: i64,
+    remote: *const zt::sockaddr_storage,
+) -> core::ffi::c_int {
+    if uptr.is_null() || remote.is_null() {
+        return 1;
+    }
+    let inner = &*(uptr as *const Inner);
+    let Some(addr) = sa::from_sockaddr_storage(remote) else { return 1 };
+    for nets in inner.managed_nets.values() {
+        for net in nets {
+            if net.contains(addr.ip()) {
+                return 0;
+            }
+        }
+    }
+    1
 }
 
 /// socket 本地端口(取不到时 0,快照侧以 0 视为无效端口)。
