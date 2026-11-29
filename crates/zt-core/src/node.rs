@@ -91,6 +91,32 @@ const UDP_READ_TIMEOUT_MS: u64 = 50;
 /// 无副作用;取一眼认得出的值便于在抓包/日志里区分
 const CONTACT_PROBE_TYPE_ID: u64 = u64::from_be_bytes(*b"ztprobe0");
 
+/// 睡眠唤醒判定阈值:实际醒来时刻晚于 poll/recv_timeout 预期终点这么多
+/// 即视为系统睡过(官方 OneService 同款 10s)
+const WAKE_DETECT_MS: i64 = 10_000;
+
+/// 主动 contact 缓存对端:sendUserMessage 走 Switch::send,内部 getPeer
+/// 触发缓存装载+对历史端点发 HELLO,无路径时还会向根发 WHOIS,两条重发现
+/// 路径一次全占。启动时与睡眠唤醒后各调用一次;须在驱动线程(或驱动线程
+/// 尚未 spawn 的 start 调用线程)执行,与 process* 串行。
+///
+/// # Safety
+/// `node` 须为有效 ZT_Node 且后续无并发 process*。
+unsafe fn contact_cached_peers(node: *mut zt::ZT_Node, store: &StateStore) {
+    for addr in store.cached_peer_addrs() {
+        unsafe {
+            zt::ZT_Node_sendUserMessage(
+                node,
+                std::ptr::null_mut(),
+                addr,
+                CONTACT_PROBE_TYPE_ID,
+                std::ptr::null(),
+                0,
+            )
+        };
+    }
+}
+
 /// 发给驱动线程的串行命令(与 process* 同线程执行,天然互斥)。
 ///
 /// 除 Stop 外均携带 `Sender<Result<(), NodeError>>` 应答端:驱动线程执行完
@@ -531,22 +557,9 @@ impl NodeHandle {
         // 启动即主动 contact 缓存对端:核心对 peers.d 是懒加载(有流量才装载
         // 并 HELLO 历史端点),重启方主动触碰可立即教会幸存方自己的新映射——
         // 否则幸存方抱着已死路径等 ZT_PEER_PATH_EXPIRATION(243s)才重新
-        // WHOIS,全网恢复要分钟级。借 sendUserMessage 走 Switch::send:
-        // 内部 getPeer 触发缓存装载+对历史端点发 HELLO,无路径时还会向根
-        // 发 WHOIS,两条重发现路径一次全占。此刻驱动线程尚未 spawn,与首次
-        // 后台任务同线程串行,wire_send 回调触达 Inner 安全
-        for addr in unsafe { (*inner).store.cached_peer_addrs() } {
-            unsafe {
-                zt::ZT_Node_sendUserMessage(
-                    node,
-                    std::ptr::null_mut(),
-                    addr,
-                    CONTACT_PROBE_TYPE_ID,
-                    std::ptr::null(),
-                    0,
-                )
-            };
-        }
+        // WHOIS,全网恢复要分钟级。此刻驱动线程尚未 spawn,与首次后台任务
+        // 同线程串行,wire_send 回调触达 Inner 安全
+        unsafe { contact_cached_peers(node, &(*inner).store) };
         // Windows:主开关克隆给副口读线程(shutdown 置 false 时主/副读线程一并
         // 退出);须在主口读线程 move 走 running 之前克隆
         #[cfg(windows)]
@@ -954,8 +967,22 @@ unsafe fn run_driver(mut d: Driver) {
     let mut poll_reported = [false; 3];
     // processVirtualNetworkFrame 普通错误(非 FATAL)的 stderr 去重,同上
     let mut pvnf_err_reported = false;
+    // poll/recv_timeout 的预期返回时刻(睡眠唤醒检测:实际时刻晚于它
+    // WAKE_DETECT_MS 以上 = 系统睡过,官方 OneService 同款判定)
+    let mut expected_wake_ms: i64 = now_ms();
     loop {
         let now = now_ms();
+        // 睡眠唤醒:立即重灌通道(directPaths + 副口换绑评估,置
+        // last_transport_ms 为初值让本轮通道巡检块立即触发)+ 触碰缓存
+        // 对端。唤醒是进程级事件,本驱动线程只管本行星;每颗行星的驱动
+        // 线程各自超期各自判定,天然全行星联动,无需跨线程广播
+        if now > expected_wake_ms && now - expected_wake_ms > WAKE_DETECT_MS {
+            last_transport_ms = i64::MIN / 4;
+            unsafe { contact_cached_peers(d.node, &inner.store) };
+            let _ = inner.event_out.send(NodeEvent::TransportChanged(
+                "sleep/wake detected: transport refreshed".into(),
+            ));
+        }
         if d.deadline <= now {
             let mut dl: i64 = 0;
             let rc = unsafe {
@@ -1289,6 +1316,7 @@ unsafe fn run_driver(mut d: Driver) {
         {
             // poll:主口 UDP / 副口 UDP / 唤醒;最长等到位下一次后台任务
             let timeout = ((d.deadline - now_ms()).clamp(1, i64::from(POLL_MAX_MS))) as i32;
+            expected_wake_ms = now_ms() + i64::from(timeout);
             let n = unsafe { libc::poll(polls.as_mut_ptr(), 3, timeout) };
             if n > 0 && polls[0].revents & libc::POLLIN != 0 {
                 // 排空当前可读包;每包都可能推进 deadline
@@ -1418,6 +1446,7 @@ unsafe fn run_driver(mut d: Driver) {
             // 等待:下一次后台任务 deadline,或任一通道唤醒(等价原 poll 语义)。
             // 帧入/命令/wake 各通道都会先于下一圈被消费,这里只负责"睡到点"。
             let tick = ((d.deadline - now_ms()).clamp(1, i64::from(WAKE_MAX_MS))) as u64;
+            expected_wake_ms = now_ms() + tick as i64;
             match d.wake_rx.recv_timeout(Duration::from_millis(tick)) {
                 Ok(_) => {
                     // 排空积压的唤醒字节(合并为一次提前醒)
