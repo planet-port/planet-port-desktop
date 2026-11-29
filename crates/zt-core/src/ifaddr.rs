@@ -1,6 +1,6 @@
 //! 本机接口地址枚举(组播订阅用:对本机每个 IPv4 订阅 (ffffffffffff, ADI=IPv4))。
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 /// 非回环接口上的全部 IPv4(去重升序)。枚举失败返回空(仅影响组播接收,不致命)。
 ///
@@ -72,7 +72,7 @@ pub fn local_ipv4s() -> Vec<Ipv4Addr> {
             if ifa.flags.contains(getifaddrs::InterfaceFlags::LOOPBACK) {
                 continue;
             }
-            if let std::net::IpAddr::V4(v4) = ifa.address {
+            if let IpAddr::V4(v4) = ifa.address {
                 out.push(v4);
             }
         }
@@ -92,10 +92,54 @@ pub fn local_v4_by_if() -> Vec<(String, Ipv4Addr)> {
             if ifa.flags.contains(getifaddrs::InterfaceFlags::LOOPBACK) {
                 continue;
             }
-            if let std::net::IpAddr::V4(v4) = ifa.address {
+            if let IpAddr::V4(v4) = ifa.address {
                 out.push((ifa.name, v4));
             }
         }
     }
+    out
+}
+
+/// directPaths 排除的接口名前缀:官方 shouldBindInterface 同款(lo/zt/tun/
+/// tap/utun/feth)+ 本项目设备名前缀(pp=Linux、planet-port=Windows)。
+/// "pp" 会连带排除 ppp 系列,官方本不排除,但 PPP 链路上做 ZT 物理承载
+/// 罕见且有害无益,接受该偏差。
+const EXCLUDED_IF_PREFIXES: &[&str] = &["lo", "zt", "tun", "tap", "utun", "feth", "pp", "planet-port"];
+
+/// directPaths 候选地址的 scope 判定:官方 Binder 只收 PRIVATE/SHARED/
+/// PSEUDOPRIVATE/GLOBAL。is_global_ipv4 的反选集(回环/私网/链路本地/
+/// 组播/文档段/广播/未指定)恰好是 GLOBAL 的近似,并集即官方接受集。
+fn usable_direct_path_ip(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    let shared_100_64 = o[0] == 100 && (o[1] & 0xC0) == 64; // CGNAT(SHARED)
+    ip.is_private() || shared_100_64 || crate::transport::is_global_ipv4(ip)
+}
+
+/// 灌给核心 directPaths 的本机地址集(带绑定端口;去重升序)。
+///
+/// 官方 OneService 30s Binder refresh 同款行为:clear 后逐地址 add。
+/// 仅 IPv4:本层 socket 全为 v4 wildcard,宣传 v6 地址对端打不进来
+/// (二期逐地址绑定 socket 池时一并补)。
+pub fn direct_path_addrs(primary_port: u16, secondary_port: Option<u16>) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    if primary_port == 0 {
+        return out;
+    }
+    for (ifname, ip) in local_v4_by_if() {
+        if EXCLUDED_IF_PREFIXES.iter().any(|p| ifname.starts_with(p)) {
+            continue;
+        }
+        if !usable_direct_path_ip(ip) {
+            continue;
+        }
+        out.push(SocketAddr::new(IpAddr::V4(ip), primary_port));
+        if let Some(sp) = secondary_port {
+            if sp != 0 {
+                out.push(SocketAddr::new(IpAddr::V4(ip), sp));
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
     out
 }

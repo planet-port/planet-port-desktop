@@ -1104,6 +1104,29 @@ unsafe fn run_driver(mut d: Driver) {
                     let _ = (*d.inner).event_out.send(NodeEvent::TransportChanged(ev));
                 }
             }
+            // directPaths 重灌(官方 Binder refresh 同款:clear + 逐地址 add)。
+            // 顺序在副口换绑之后:换绑出了新副口端口,本轮即广告新端口。
+            // 单个地址被核心拒收(scope 不收等)不影响其余地址(官方同款
+            // 宽容);拒收计数打日志:LAN 发现不通时,排障第一步就是确认
+            // 灌进去的地址有没有被核心收下
+            let primary_port = inner.udp.local_addr().map(|a| a.port()).unwrap_or(0);
+            let sec_port = (*d.inner)
+                .secondary
+                .as_ref()
+                .and_then(|s| s.local_addr().ok())
+                .map(|a| a.port());
+            let addrs = crate::ifaddr::direct_path_addrs(primary_port, sec_port);
+            unsafe { zt::ZT_Node_clearLocalInterfaceAddresses(d.node) };
+            let mut rejected = 0usize;
+            for a in &addrs {
+                let ss = sa::to_sockaddr_storage(a, None);
+                if unsafe { zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) } == 0 {
+                    rejected += 1;
+                }
+            }
+            if rejected > 0 {
+                eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
+            }
         }
         // TCP 隧道触发/回退:独立 2.5s 周期(TCP_RETRY_THROTTLE_MS)。不挂在上面
         // 30s 通道 tick 上——掉 UDP 后最坏要等 30s 才切隧道,恢复 UDP 后同样滞后
