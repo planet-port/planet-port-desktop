@@ -15,8 +15,12 @@
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 
 /// TCP 路径在核心 localSocket 语义中的哨兵。
-/// 核心把 localSocket 当不透明路径标识(官方 Phy 即 socket 句柄),
-/// 该值远离真实 fd/SOCKET 数值域,绝不冲突。
+///
+/// 一期曾用作隧道收包喂核心的路径身份(回包精确走隧道)。二期起隧道收包
+/// 改喂 -1(官方 OneService.cpp:3769 语义),核心不再经新路径学到该值;
+/// 常量保留仅作发送侧遗留容忍——旧持久化状态(peers.d 路径)可能残留,
+/// plan_wire 对它按 All 处理(官方语义:隧道学到的路径 keepalive 走全部
+/// UDP socket)。该值远离真实 fd/SOCKET 数值域,绝不冲突。
 pub const TCP_LOCAL_SOCKET: i64 = 0x7a5a_0000_0000_0001;
 
 // ---- 官方对齐参数(OneService.cpp 1.14.2 / tcp-proxy.cpp) ----

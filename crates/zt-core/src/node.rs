@@ -37,8 +37,9 @@
 //!    驱动线程,Inner 的 secondary/pool 无需加锁。
 //! 3. TCP 隧道线程(run_tcp_tunnel,平台无关):relay 配置后即 spawn,与
 //!    驱动线程经 TcpCmd/TcpUp 双向通道互通;只持通道端点、唤醒闭包克隆与
-//!    running Arc,绝不触 Inner 指针。收包经通道回驱动线程按 TCP 哨兵
-//!    localSocket 喂核心。状态机(tcp_state)仅驱动线程读写。
+//!    running Arc,绝不触 Inner 指针。收包经通道回驱动线程按 localSocket=-1
+//!    喂核心(G6 官方语义,keepalive 随之走全部 UDP socket)。状态机
+//!    (tcp_state)仅驱动线程读写。
 //! 4. localSocket:Unix = socket fd(`as_raw_fd()`,池内每 socket 一值);
 //!    Windows = SOCKET 句柄值(`as_raw_socket()`,收发同一底层 socket,读
 //!    线程侧句柄值为 `try_clone` 复制件)。
@@ -1811,12 +1812,17 @@ unsafe fn run_driver(mut d: Driver) {
                 transport::TcpUp::Packet(payload, from) => {
                     let sa = sa::to_sockaddr_storage(&from, None);
                     let mut dl: i64 = 0;
+                    // G6 官方语义:隧道收包喂 -1(OneService.cpp:3769),核心把
+                    // 该路径记为「未指定 socket」,后续 keepalive 从全部 UDP
+                    // socket 发出——UDP 一恢复即自然 fail-forward,不再等 30s
+                    // 窗口强关隧道。伪地址仅占位,同官方。隧道收包不计 UDP
+                    // 存活计时(is_udp_alive_source 只认 roots,不变)
                     let _ = unsafe {
                         zt::ZT_Node_processWirePacket(
                             d.node,
                             std::ptr::null_mut(),
                             now_ms() as _,
-                            transport::TCP_LOCAL_SOCKET,
+                            -1,
                             &sa,
                             payload.as_ptr() as *const _,
                             payload.len() as _,
