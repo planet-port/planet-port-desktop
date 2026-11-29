@@ -451,6 +451,59 @@ impl BoundPool {
         out.dedup();
         out
     }
+    /// 30s diff(官方 Binder refresh 同款):主口组对地址集增删;回落态每轮
+    /// 重试逐地址绑定,有地址成功即脱离回落(全新主口组 + 副口组);副口组
+    /// 跟随地址集(端口不变),离线 >120s 整组换绑(随机新端口,一期换绑
+    /// 语义,对象从单个 wildcard 变为整组)。返回是否有变更(需重建 polls
+    /// 与同步快照)。调用方保证 ifaces 非空(空枚举不进 diff,池保持不动)
+    #[cfg(not(windows))]
+    fn refresh(
+        &mut self,
+        ifaces: &[crate::ifaddr::DirectPathIface],
+        online: bool,
+        now: i64,
+        last_online_ms: i64,
+    ) -> bool {
+        // 回落态自愈:重试逐地址绑定,有地址成功即脱离回落
+        if self.is_fallback() {
+            let primary = bind_group(ifaces, self.planet_port);
+            if primary.is_empty() {
+                return false;
+            }
+            self.primary = primary;
+            self.secondary = build_secondary_group(ifaces);
+            eprintln!(
+                "[node] 回落态自愈成功,已从 wildcard 恢复逐地址绑定({} 个地址)",
+                self.primary.len()
+            );
+            return true;
+        }
+        let mut changed = false;
+        let (primary, c) =
+            diff_bind_group(std::mem::take(&mut self.primary), ifaces, self.planet_port);
+        self.primary = primary;
+        changed |= c;
+        if !online && now - last_online_ms > transport::SECONDARY_REBIND_AFTER_MS {
+            // 副口整组换绑(撞活流;online 即停,直到再次离线)
+            for b in std::mem::take(&mut self.secondary) {
+                drop(b);
+            }
+            let group = build_secondary_group(ifaces);
+            if group.is_empty() {
+                eprintln!("[node] 副口整组换绑失败,暂无副口通道");
+            }
+            self.secondary = group;
+            changed = true;
+        } else if !self.secondary.is_empty() {
+            // 副口组跟随地址集增删(端口取组内现值,不变;组空 = 暂无副口,
+            // 不主动新建——与一期「online 期间不建副口」同语义)
+            let port = self.secondary[0].addr().port();
+            let (sec, c) = diff_bind_group(std::mem::take(&mut self.secondary), ifaces, port);
+            self.secondary = sec;
+            changed |= c;
+        }
+        changed
+    }
 }
 
 /// 在指定地址 × 端口上绑一个池 socket:非阻塞;Linux 再 best-effort
@@ -513,6 +566,40 @@ fn build_secondary_group(ifaces: &[crate::ifaddr::DirectPathIface]) -> Vec<Bound
     Vec::new()
 }
 
+/// 对一组绑定做地址集 diff:保留仍在集内的条目,关闭消失的,补建新增的。
+/// 返回(新组, 是否有变更)。地址以绑定地址为 diff 键(接口名仅
+/// SO_BINDTODEVICE 用,同地址换接口名不触发重建);单地址绑定失败仅跳过
+#[cfg(not(windows))]
+fn diff_bind_group(
+    group: Vec<BoundSock>,
+    ifaces: &[crate::ifaddr::DirectPathIface],
+    port: u16,
+) -> (Vec<BoundSock>, bool) {
+    let mut kept = Vec::with_capacity(ifaces.len());
+    let mut changed = false;
+    for b in group {
+        if ifaces.iter().any(|it| it.addr == b.addr().ip()) {
+            kept.push(b);
+        } else {
+            drop(b);
+            changed = true;
+        }
+    }
+    for it in ifaces {
+        if kept.iter().any(|b| b.addr().ip() == it.addr) {
+            continue;
+        }
+        match bind_pool_socket(it.addr, port, &it.ifname) {
+            Some(sock) => {
+                kept.push(BoundSock { sock, ifname: it.ifname.clone() });
+                changed = true;
+            }
+            None => eprintln!("[node] 绑定失败,跳过 {}:{}({})", it.addr, port, it.ifname),
+        }
+    }
+    (kept, changed)
+}
+
 /// poll 数组重建:池内全部 socket fd(BoundPool::all 顺序)+ 末位唤醒管道。
 /// 红线:必须与池变更同一 tick 执行且在变更之后,绝不 poll 已关闭 fd
 #[cfg(not(windows))]
@@ -566,6 +653,10 @@ impl NodeHandle {
                 // wildcard(一期形态),绑定失败仅告警不阻断
                 let w = UdpSocket::bind(("0.0.0.0", params.bind_port)).map_err(NodeError::Io)?;
                 let _ = w.set_nonblocking(true);
+                eprintln!(
+                    "[node] 主口逐地址绑定全失败,planet 端口 {} 回落 wildcard 0.0.0.0(每轮巡检重试逐地址绑定)",
+                    params.bind_port
+                );
                 primary.push(BoundSock { sock: w, ifname: String::new() });
                 secondary = Vec::new();
                 match transport::bind_secondary(rand::random::<u32>) {
@@ -1287,74 +1378,63 @@ unsafe fn run_driver(mut d: Driver) {
                 last_online_ms = now;
             }
             #[cfg(not(windows))]
-            unsafe {
-                // 副口换绑(离线 >120s):一期语义不变(撞活流;online 即停,
-                // 直到再次离线),换绑对象从单个 wildcard 变为副口整组(同地址
-                // 集 × 新随机端口);回落态保持一期 wildcard 形态
-                if !online && now - last_online_ms > transport::SECONDARY_REBIND_AFTER_MS {
-                    for b in std::mem::take(&mut (*d.inner).pool.secondary) {
-                        drop(b);
-                    }
-                    let ifaces = crate::ifaddr::direct_path_ifaces();
-                    let group = if (*d.inner).pool.is_fallback() {
-                        match transport::bind_secondary(rand::random::<u32>) {
-                            Some(s) => {
-                                let _ = s.set_nonblocking(true);
-                                vec![BoundSock { sock: s, ifname: String::new() }]
+            {
+                let ifaces = crate::ifaddr::direct_path_ifaces();
+                if ifaces.is_empty() {
+                    // 枚举失败/为空:保留现有池与 directPaths 不动(与一期
+                    // d3a64de 守卫同语义,getifaddrs 瞬态失败不得清空一整个周期)
+                    eprintln!("[node] 通道巡检:接口枚举无地址,池与 directPaths 保持不动");
+                } else {
+                    unsafe {
+                        let changed = (*d.inner).pool.refresh(&ifaces, online, now, last_online_ms);
+                        if changed {
+                            // 池变更与 poll 数组重建同一 tick,且必须先改池再
+                            // 重建(红线:绝不 poll 已关闭 fd)
+                            polls = build_polls(&*d.inner, d.wake_rd.as_raw_fd());
+                            poll_reported = vec![false; polls.len()];
+                            // 快照「clone-改-写回」:查询线程只见前后态不见中间态
+                            let mut snap_guard = (*d.inner).transport_pub.lock().unwrap();
+                            let mut snap = snap_guard.clone();
+                            snap.primary_port = (*d.inner).pool.primary_port();
+                            snap.secondary_port = (*d.inner).pool.secondary_port();
+                            *snap_guard = snap;
+                            drop(snap_guard);
+                            let _ = (*d.inner).event_out.send(NodeEvent::TransportChanged(
+                                format!(
+                                    "socket pool refreshed (primary {}, secondary {})",
+                                    (*d.inner).pool.primary.len(),
+                                    (*d.inner).pool.secondary.len()
+                                ),
+                            ));
+                        }
+                        // directPaths:广告池实际绑定地址(v4+v6,各带其端口);
+                        // 回落态 wildcard 0.0.0.0 不可广告 → 退回枚举地址(一期
+                        // 同款)。拒收计数打日志:LAN 发现不通时,排障第一步就
+                        // 是确认灌进去的地址有没有被核心收下
+                        let bound = (*d.inner).pool.bound_addrs();
+                        let addrs = if bound.is_empty() {
+                            crate::ifaddr::direct_path_addrs(
+                                (*d.inner).pool.primary_port(),
+                                (*d.inner).pool.secondary_port(),
+                            )
+                        } else {
+                            bound
+                        };
+                        if addrs.is_empty() {
+                            eprintln!("[node] directPaths: 无可广告地址,保留上一轮灌注结果");
+                        } else {
+                            zt::ZT_Node_clearLocalInterfaceAddresses(d.node);
+                            let mut rejected = 0usize;
+                            for a in &addrs {
+                                let ss = sa::to_sockaddr_storage(a, None);
+                                if zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) == 0 {
+                                    rejected += 1;
+                                }
                             }
-                            None => Vec::new(),
+                            if rejected > 0 {
+                                eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
+                            }
                         }
-                    } else if ifaces.is_empty() {
-                        Vec::new()
-                    } else {
-                        build_secondary_group(&ifaces)
-                    };
-                    if group.is_empty() {
-                        eprintln!("[node] 副口整组换绑失败,暂无副口通道");
-                    }
-                    (*d.inner).pool.secondary = group;
-                    // 池变更与 poll 数组重建同一 tick,先改池再重建(红线)
-                    polls = build_polls(&*d.inner, d.wake_rd.as_raw_fd());
-                    poll_reported = vec![false; polls.len()];
-                    // 快照「clone-改-写回」:查询线程只见前后态不见中间态
-                    let mut snap_guard = (*d.inner).transport_pub.lock().unwrap();
-                    let mut snap = snap_guard.clone();
-                    snap.secondary_port = (*d.inner).pool.secondary_port();
-                    *snap_guard = snap;
-                    drop(snap_guard);
-                    let _ = (*d.inner).event_out.send(NodeEvent::TransportChanged(
-                        match (*d.inner).pool.secondary.first() {
-                            Some(b) => format!("secondary rebound udp/{}", b.addr().port()),
-                            None => "secondary rebind failed".into(),
-                        },
-                    ));
-                }
-                // directPaths:广告池实际绑定地址(v4+v6,各带其端口,官方
-                // Binder 双栈同款);回落态 wildcard 0.0.0.0 不可广告 → 退回
-                // 枚举地址(一期同款)。单地址被核心拒收(scope 不收等)只记
-                // 日志跳过,不影响其余地址(官方同款宽容)
-                let bound = (*d.inner).pool.bound_addrs();
-                let addrs = if bound.is_empty() {
-                    crate::ifaddr::direct_path_addrs(
-                        (*d.inner).pool.primary_port(),
-                        (*d.inner).pool.secondary_port(),
-                    )
-                } else {
-                    bound
-                };
-                if addrs.is_empty() {
-                    eprintln!("[node] directPaths: 无可广告地址,保留上一轮灌注结果");
-                } else {
-                    zt::ZT_Node_clearLocalInterfaceAddresses(d.node);
-                    let mut rejected = 0usize;
-                    for a in &addrs {
-                        let ss = sa::to_sockaddr_storage(a, None);
-                        if zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) == 0 {
-                            rejected += 1;
-                        }
-                    }
-                    if rejected > 0 {
-                        eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
                     }
                 }
             }
