@@ -103,6 +103,11 @@ pub fn local_v4_by_if() -> Vec<(String, Ipv4Addr)> {
 /// netmask u32 → 前缀长度。非连续掩码(如 0xFFFF00FF)无法用单一 prefix
 /// 表示,按 /32 兜底:保守方向,绝不因掩码异常而误放行托管网段。
 fn mask_to_prefix(mask: u32) -> u8 {
+    // 全零掩码若落成 /0,contains 恒真,pathCheck 物理豁免会放行一切;
+    // 按 /32(仅本地址)兜底,保持"绝不误放行"的方向
+    if mask == 0 {
+        return 32;
+    }
     let ones = mask.count_ones();
     let contiguous = if ones == 0 { 0 } else { u32::MAX << (32 - ones) };
     if contiguous == mask {
