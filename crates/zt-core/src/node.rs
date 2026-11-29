@@ -1148,16 +1148,22 @@ unsafe fn run_driver(mut d: Driver) {
                 .and_then(|s| s.local_addr().ok())
                 .map(|a| a.port());
             let addrs = crate::ifaddr::direct_path_addrs(primary_port, sec_port);
-            unsafe { zt::ZT_Node_clearLocalInterfaceAddresses(d.node) };
-            let mut rejected = 0usize;
-            for a in &addrs {
-                let ss = sa::to_sockaddr_storage(a, None);
-                if unsafe { zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) } == 0 {
-                    rejected += 1;
+            // 枚举为空多半是 getifaddrs 瞬态失败:此时清空不重灌会让 LAN 发现
+            // 静默降级整整一个 30s 周期,与失败语义「记日志跳过」相悖,直接保留旧集
+            if addrs.is_empty() {
+                eprintln!("[node] directPaths: 接口枚举无地址,保留上一轮灌注结果");
+            } else {
+                unsafe { zt::ZT_Node_clearLocalInterfaceAddresses(d.node) };
+                let mut rejected = 0usize;
+                for a in &addrs {
+                    let ss = sa::to_sockaddr_storage(a, None);
+                    if unsafe { zt::ZT_Node_addLocalInterfaceAddress(d.node, &ss) } == 0 {
+                        rejected += 1;
+                    }
                 }
-            }
-            if rejected > 0 {
-                eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
+                if rejected > 0 {
+                    eprintln!("[node] directPaths: {rejected} 个地址被核心拒收");
+                }
             }
         }
         // TCP 隧道触发/回退:独立 2.5s 周期(TCP_RETRY_THROTTLE_MS)。不挂在上面
