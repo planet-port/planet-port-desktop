@@ -100,6 +100,94 @@ pub fn local_v4_by_if() -> Vec<(String, Ipv4Addr)> {
     out
 }
 
+/// netmask u32 → 前缀长度。非连续掩码(如 0xFFFF00FF)无法用单一 prefix
+/// 表示,按 /32 兜底:保守方向,绝不因掩码异常而误放行托管网段。
+fn mask_to_prefix(mask: u32) -> u8 {
+    let ones = mask.count_ones();
+    let contiguous = if ones == 0 { 0 } else { u32::MAX << (32 - ones) };
+    if contiguous == mask {
+        ones as u8
+    } else {
+        32
+    }
+}
+
+/// 物理网卡 IPv4 连接网段(addr & netmask),排除回环与
+/// EXCLUDED_IF_PREFIXES(zt/feth 等虚拟口上的"连接网段"实为 ZT 托管网段,
+/// 计入会让 pathCheck 的物理豁免被托管网段自己命中,防护失效)。
+/// pathCheck 物理豁免集用:目标落在这些网段内时内核连接路由优先于 ZT
+/// 托管路由,探测包走物理口直发,不算隧道递归。
+/// 失败返回空(与 local_ipv4s 同语义,仅影响放行判定)。
+#[cfg(not(windows))]
+pub fn physical_v4_nets() -> Vec<crate::config::IpNet> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifap) != 0 {
+            return out;
+        }
+        let mut cur = ifap;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            // netmask 项的 sa_family 在 macOS/Linux 上可能为 0 或 AF_INET,
+            // 不能按 family 过滤,只防空指针
+            if !ifa.ifa_addr.is_null()
+                && !ifa.ifa_netmask.is_null()
+                && (ifa.ifa_flags & libc::IFF_LOOPBACK as u32) == 0
+                && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET
+            {
+                let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
+                if EXCLUDED_IF_PREFIXES.iter().any(|p| name.starts_with(p)) {
+                    cur = ifa.ifa_next;
+                    continue;
+                }
+                let a = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                let m = &*(ifa.ifa_netmask as *const libc::sockaddr_in);
+                let mask = u32::from_be(m.sin_addr.s_addr);
+                out.push(crate::config::IpNet {
+                    addr: IpAddr::V4(Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr) & mask)),
+                    prefix: mask_to_prefix(mask),
+                });
+            }
+            cur = ifa.ifa_next;
+        }
+        libc::freeifaddrs(ifap);
+    }
+    out.sort_by_key(|n| (n.addr, n.prefix));
+    out.dedup();
+    out
+}
+
+/// Windows 版:GetAdaptersAddresses 封装,语义与 unix 分支一致。crate 已暴露
+/// netmask,取不到时按 /32 兜底(保守,绝不误放行)。
+#[cfg(windows)]
+pub fn physical_v4_nets() -> Vec<crate::config::IpNet> {
+    let mut out = Vec::new();
+    if let Ok(it) = getifaddrs::getifaddrs() {
+        for ifa in it {
+            if ifa.flags.contains(getifaddrs::InterfaceFlags::LOOPBACK) {
+                continue;
+            }
+            if EXCLUDED_IF_PREFIXES.iter().any(|p| ifa.name.starts_with(p)) {
+                continue;
+            }
+            if let IpAddr::V4(v4) = ifa.address {
+                let mask = match ifa.netmask {
+                    Some(IpAddr::V4(m)) => u32::from(m),
+                    _ => u32::MAX,
+                };
+                out.push(crate::config::IpNet {
+                    addr: IpAddr::V4(Ipv4Addr::from(u32::from(v4) & mask)),
+                    prefix: mask_to_prefix(mask),
+                });
+            }
+        }
+    }
+    out.sort_by_key(|n| (n.addr, n.prefix));
+    out.dedup();
+    out
+}
+
 /// directPaths 排除的接口名前缀:官方 shouldBindInterface 同款(lo/zt/tun/
 /// tap/utun/feth)+ 本项目设备名前缀(pp=Linux、planet-port=Windows)。
 /// "pp" 会连带排除 ppp 系列,官方本不排除,但 PPP 链路上做 ZT 物理承载

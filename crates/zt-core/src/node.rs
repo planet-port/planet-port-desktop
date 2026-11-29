@@ -265,10 +265,15 @@ struct Inner {
     pub(crate) last_global_rx_ms: AtomicI64,
     /// UDP 存活判定合法来源(planet roots;空=任意 global IPv4,旧行为)
     pub(crate) udp_alive_sources: Vec<SocketAddr>,
-    /// 已 join 网络的托管地址段(nwid → assigned):pathCheck 判 ZT-over-ZT
-    /// 用。仅驱动线程写(netcfg 消费处)/读(path_check 回调,回调发生在
-    /// 驱动线程的 process* 内),无并发
+    /// 已 join 网络的托管网段(nwid → assigned + 非默认路由的 target):
+    /// pathCheck 判 ZT-over-ZT 用。仅驱动线程写(netcfg 消费处)/读
+    /// (path_check 回调,回调发生在驱动线程的 process* 内),无并发
     pub(crate) managed_nets: std::collections::HashMap<u64, Vec<crate::config::IpNet>>,
+    /// 本机物理网卡的同网段(连接路由):pathCheck 的物理豁免集。目标落在
+    /// 这些网段内时内核连接路由优先于 ZT 托管路由(如 220 物理在
+    /// 192.168.8.0/24 而该网段同时是网关网络下发的托管路由),必须放行,
+    /// 否则 LAN 直连被托管路由误杀。仅驱动线程读写,同 managed_nets。
+    pub(crate) phys_nets: Vec<crate::config::IpNet>,
     /// TCP 兜底 relay 地址(None=未配置,状态机停在 Disabled)
     pub(crate) relay: Option<SocketAddr>,
     /// TCP 隧道状态机(仅驱动线程读写;对外经 transport_pub 快照)
@@ -507,6 +512,7 @@ impl NodeHandle {
             last_global_rx_ms: AtomicI64::new(0),
             udp_alive_sources: params.udp_alive_sources,
             managed_nets: std::collections::HashMap::new(),
+            phys_nets: Vec::new(),
             relay,
             tcp_state: tcp_state_init,
             tcp_cmd_tx,
@@ -970,6 +976,9 @@ unsafe fn run_driver(mut d: Driver) {
     // poll/recv_timeout 的预期返回时刻(睡眠唤醒检测:实际时刻晚于它
     // WAKE_DETECT_MS 以上 = 系统睡过,官方 OneService 同款判定)
     let mut expected_wake_ms: i64 = now_ms();
+    // 物理豁免集先于主循环建好:首个 pathCheck 可能发生在首个 30s tick 之前
+    // (启动即有的直连路径探测),不能等到周期刷新才生效
+    unsafe { (*d.inner).phys_nets = crate::ifaddr::physical_v4_nets() };
     loop {
         let now = now_ms();
         // 睡眠唤醒:立即重灌通道(directPaths + 副口换绑评估,置
@@ -1148,6 +1157,12 @@ unsafe fn run_driver(mut d: Driver) {
                 .and_then(|s| s.local_addr().ok())
                 .map(|a| a.port());
             let addrs = crate::ifaddr::direct_path_addrs(primary_port, sec_port);
+            // 物理豁免集随 DHCP/地址变化刷新;空集同样保留旧值(getifaddrs
+            // 瞬态失败时清空会把物理 LAN 直连误杀整整一个周期)
+            let phys = crate::ifaddr::physical_v4_nets();
+            if !phys.is_empty() {
+                (*d.inner).phys_nets = phys;
+            }
             // 枚举为空多半是 getifaddrs 瞬态失败:此时清空不重灌会让 LAN 发现
             // 静默降级整整一个 30s 周期,与失败语义「记日志跳过」相悖,直接保留旧集
             if addrs.is_empty() {
@@ -1216,7 +1231,16 @@ unsafe fn run_driver(mut d: Driver) {
                     if !current_networks.contains(&nwid) {
                         current_networks.push(nwid);
                     }
-                    (*d.inner).managed_nets.insert(nwid, cfg.assigned.clone());
+                    // 托管网段 = assigned + 非默认路由 target。路由维度必须有:
+                    // 网关型网络会下发 LAN 网段(如 192.168.8.0/24)作为托管路由,
+                    // 只看 assigned 拦不住落到这些网段的伪直连路径。默认路由必跳:
+                    // routeViaZeroTier 下 target 是 0/0,拒掉会连行星根一起拒,
+                    // 节点直接全黑
+                    let mut nets = cfg.assigned.clone();
+                    nets.extend(
+                        cfg.routes.iter().filter(|r| r.target.prefix > 0).map(|r| r.target.clone()),
+                    );
+                    (*d.inner).managed_nets.insert(nwid, nets);
                 }
                 NetConfigOp::Down | NetConfigOp::Destroy => {
                     current_networks.retain(|&x| x != nwid);
@@ -1846,8 +1870,11 @@ unsafe extern "C" fn on_event(
 }
 
 /// pathCheckFunction:远端地址落在任一已 join 网络的托管网段内 → 拒绝(0),
-/// 防 ZT 流量走 ZT 隧道递归。官方同款只看 assigned 地址(含 netmask),
-/// 不扫 managed routes。与 netcfg 消费同在驱动线程,无并发。
+/// 防 ZT 流量走 ZT 隧道递归。托管网段含 assigned 地址(含 netmask)与非默认
+/// 路由的 target——网关型网络会广告 LAN 网段(如 192.168.8.0/24)作托管路由,
+/// 只看 assigned 拦不住经隧道的伪直连路径。例外:目标在本机物理网卡同网段
+/// (phys_nets)时放行,内核连接路由优先于 ZT 托管路由,探测包走物理口直发。
+/// 与 netcfg 消费同在驱动线程,无并发。
 unsafe extern "C" fn path_check(
     _n: *mut zt::ZT_Node,
     uptr: *mut core::ffi::c_void,
@@ -1861,6 +1888,11 @@ unsafe extern "C" fn path_check(
     }
     let inner = &*(uptr as *const Inner);
     let Some(addr) = sa::from_sockaddr_storage(remote) else { return 1 };
+    // 物理豁免:目标在本机物理网卡同网段,内核连接路由优先于 ZT 托管
+    // 路由,探测包从物理口直发,放行
+    if inner.phys_nets.iter().any(|n| n.contains(addr.ip())) {
+        return 1;
+    }
     for nets in inner.managed_nets.values() {
         for net in nets {
             if net.contains(addr.ip()) {
