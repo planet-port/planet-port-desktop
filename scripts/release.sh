@@ -27,11 +27,12 @@ command -v cargo  >/dev/null 2>&1 || { echo "错误：未安装 Rust 工具链" 
 
 # ── 组件元数据 ─────────────────────────────────────────────
 case "$COMP" in
-    daemon) PKG="planet-portd";    CRATE="crates/daemon/Cargo.toml";          SCOPES="daemon zt-core zt-sys api" ;;
-    cli)    PKG="planet-port";     CRATE="crates/cli/Cargo.toml";             SCOPES="cli zt-core zt-sys api" ;;
+    daemon) PKG="planet-portd";    CRATE="crates/daemon/Cargo.toml";          SCOPES="daemon install zt-core zt-sys api" ;;
+    cli)    PKG="planet-port";     CRATE="crates/cli/Cargo.toml";             SCOPES="cli install zt-core zt-sys api" ;;
     gui)    PKG="planet-port-gui"; CRATE="crates/gui/src-tauri/Cargo.toml";   SCOPES="gui tray net settings api" ;;
 esac
-KNOWN_SCOPES="gui tray net settings cli daemon zt-core zt-sys api"
+# install 脚本(sh/ps1)同时安装 cli 套装与 daemon 服务,修复影响两组件用户,故双归属
+KNOWN_SCOPES="gui tray net settings cli daemon install zt-core zt-sys api"
 # 工程类 scope 不归属任何组件，fix 之不触发 bump 也不入日志（与 cliff
 # 渲染层的 fix(工程 scope) skip 同源，否则两侧判定割裂：cliff 放行的
 # 提交在推导侧报错，或推导侧放行的提交 cliff 不入日志）

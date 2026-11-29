@@ -35,7 +35,7 @@ sort_commits = "oldest"
 commit_parsers = [
     # cli/daemon 域(含 zt-core/zt-sys)的版本级提交不属于本组件;工程类提交不入日志。
     # message 正则按 scope 过滤(scope 键在 2.14.2 无效,见头注)
-    { message = "^(feat|fix|perf|revert)(\\((cli|daemon|zt-core|zt-sys)\\))?!?:", skip = true },
+    { message = "^(feat|fix|perf|revert)(\\((cli|daemon|zt-core|zt-sys|install)\\))?!?:", skip = true },
     { message = "^fix\\((ci|docs|build|test|release|deps)\\)", skip = true },
     { message = "^feat", group = "新增" },
     { message = "^fix", group = "修复" },
