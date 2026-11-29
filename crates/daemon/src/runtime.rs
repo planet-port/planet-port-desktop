@@ -149,6 +149,8 @@ impl NodeSink for DaemonSink {
                 // 时数据面不通,状态不能仍是 OK(2026-11-24 feth 事故的教训)。
                 // 成功即清除旧错误:下一轮 ConfigUpdate 恢复后状态自动翻回 OK
                 if let Err(e) = &r {
+                    // 查询面只给 DEVICE_ERROR 一词,排障必须看到具体原因
+                    eprintln!("[runtime] {nwid:016x} 设备层失败: {e}");
                     lock(&self.device_errors).insert(nwid, e.to_string());
                 } else {
                     lock(&self.device_errors).remove(&nwid);
