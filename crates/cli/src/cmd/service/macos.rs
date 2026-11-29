@@ -23,6 +23,7 @@ const PLIST_PATH: &str = "/Library/LaunchDaemons/cn.imgozi.d.planetport.daemon.p
 const LEGACY_LABEL: &str = "com.planetport.daemon";
 const LEGACY_PLIST_PATH: &str = "/Library/LaunchDaemons/com.planetport.daemon.plist";
 const APP_DIR: &str = "/Library/Application Support/planet-portd";
+pub(crate) const BIN_DIR: &str = "/Library/Application Support/planet-portd/bin";
 pub(crate) const BIN_PATH: &str = "/Library/Application Support/planet-portd/bin/planet-portd";
 // install.rs 步骤 3 落盘的 CLI 与 PATH 软链(uninstall 一并清理)
 pub(crate) const CLI_BIN: &str = "/Library/Application Support/planet-portd/bin/planet-port";
@@ -136,6 +137,12 @@ pub(crate) fn install(json: bool) {
 /// install.rs 步骤 3:CLI/daemon 落盘 + PATH 软链。
 /// installed 参数:从已安装路径运行时跳过自拷(rename 同路径会自删)
 pub(crate) fn install_cli(cli_src: &Path, daemon_src: &Path, installed: bool, json: bool) {
+    // BIN_DIR 先行:copy_exe 的临时文件落在该目录下,全新安装时它尚不存在
+    // (service::install 的 create_dir_all 在本函数之后才执行)
+    if let Err(e) = fs::create_dir_all(BIN_DIR) {
+        eprintln!("{}", rust_i18n::t!("cli.service.mkdirFailed", dir = BIN_DIR, e = e));
+        std::process::exit(1);
+    }
     if !installed {
         super::copy_exe(cli_src, CLI_BIN);
         super::copy_exe(daemon_src, BIN_PATH);
