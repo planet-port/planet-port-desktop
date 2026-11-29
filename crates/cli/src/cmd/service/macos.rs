@@ -1,4 +1,8 @@
-//! LaunchDaemon 平台实现:`install|uninstall|start|stop|logs|offline_diag`。
+//! LaunchDaemon 平台实现:`install|uninstall_service|start|stop|logs|offline_diag`,
+//! 外加 `uninstall_tool`(删工具本体)/`clear_data`(删数据目录,顶层
+//! uninstall 命令用)。`uninstall_service` 只拆服务,不动任何文件;删二进制/软链/
+//! bin 目录归 `uninstall_tool`,删数据目录归 `clear_data`——两条职责不能
+//! 混在同一入口,否则 `service uninstall` 会连 CLI 一起删掉。
 //!
 //! install 把 daemon 二进制拷到
 //! `/Library/Application Support/planet-portd/bin/planet-portd` 并写
@@ -6,8 +10,8 @@
 //! bootstrap 装载。plist 指向拷贝而非 target/debug 原路径:构建产物路径不稳定。
 //! KeepAlive={SuccessfulExit=false}:崩溃/被强杀等异常退出由 launchd 自动
 //! 重启,SIGTERM 优雅退出(exit 0)不重启。
-//! install/uninstall/start/stop 需 root(euid≠0 → 中文提示 + 退出码 2);
-//! status 无需特权。
+//! install/uninstall/uninstall_tool/start/stop 需 root(euid≠0 → 中文提示 +
+//! 退出码 2);status 无需特权。
 
 use super::{json_done, locate_daemon_src, probe_online, progress, wait_online};
 use std::fs;
@@ -22,10 +26,10 @@ const LABEL: &str = "cn.imgozi.d.planetport.daemon";
 const PLIST_PATH: &str = "/Library/LaunchDaemons/cn.imgozi.d.planetport.daemon.plist";
 const LEGACY_LABEL: &str = "com.planetport.daemon";
 const LEGACY_PLIST_PATH: &str = "/Library/LaunchDaemons/com.planetport.daemon.plist";
-const APP_DIR: &str = "/Library/Application Support/planet-portd";
+pub(crate) const DATA_DIR: &str = "/Library/Application Support/planet-portd";
 pub(crate) const BIN_DIR: &str = "/Library/Application Support/planet-portd/bin";
 pub(crate) const BIN_PATH: &str = "/Library/Application Support/planet-portd/bin/planet-portd";
-// install.rs 步骤 3 落盘的 CLI 与 PATH 软链(uninstall 一并清理)
+// install.rs 步骤 3 落盘的 CLI 与 PATH 软链(uninstall_tool 清理)
 pub(crate) const CLI_BIN: &str = "/Library/Application Support/planet-portd/bin/planet-port";
 pub(crate) const LINK: &str = "/usr/local/bin/planet-port";
 // 日志放 /Library/Logs:路径无空格(newsyslog.conf 不支持带空格的文件名),
@@ -79,7 +83,7 @@ pub(crate) fn install(json: bool) {
         eprintln!("{}", rust_i18n::t!("cli.service.newsyslogFailed", path = NEWSYSLOG_CONF, e = e));
     }
     // 旧版日志曾落数据目录,搬过来保留历史
-    let legacy_log = format!("{APP_DIR}/daemon.log");
+    let legacy_log = format!("{DATA_DIR}/daemon.log");
     if Path::new(&legacy_log).exists() && !Path::new(LOG_PATH).exists() {
         let _ = fs::rename(&legacy_log, LOG_PATH);
     }
@@ -130,7 +134,7 @@ pub(crate) fn install(json: bool) {
     progress(json, rust_i18n::t!("cli.service.installed", label = LABEL).to_string());
     progress(json, rust_i18n::t!("cli.service.installedBin", path = BIN_PATH).to_string());
     progress(json, rust_i18n::t!("cli.service.installedPlist", path = PLIST_PATH).to_string());
-    progress(json, rust_i18n::t!("cli.service.installedData", dir = APP_DIR).to_string());
+    progress(json, rust_i18n::t!("cli.service.installedData", dir = DATA_DIR).to_string());
     json_done(json, serde_json::json!({"result": "ok"}));
 }
 
@@ -166,7 +170,11 @@ fn replace_symlink(target: &str, link: &str) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-pub(crate) fn uninstall(json: bool) {
+/// 服务卸载的「做事」层:停服务 + 删 plist(含旧版标识) + newsyslog 轮转配置,
+/// 不出收尾回执(removed/dataKept/json_done 由调用方打)——service 入口与
+/// 顶层 `planet-port uninstall` 都复用本层,各自出回执,否则顶层复用后
+/// 「文件保留/删除」两说自相矛盾
+pub(crate) fn uninstall_service(json: bool) {
     // 未加载/已卸载属预期,不算失败
     match launchctl_output(&["bootout", &format!("system/{LABEL}")]) {
         Ok(_) => progress(json, rust_i18n::t!("cli.service.unloaded", label = LABEL).to_string()),
@@ -186,28 +194,85 @@ pub(crate) fn uninstall(json: bool) {
         let _ = fs::remove_file(LEGACY_PLIST_PATH);
         progress(json, rust_i18n::t!("cli.service.legacyCleaned", label = LEGACY_LABEL).to_string());
     }
-    let _ = fs::remove_file(BIN_PATH);
-    // install 命令落盘的 CLI 与 PATH 软链一并清(仅当软链确实指向我们的 CLI)
-    let _ = fs::remove_file(CLI_BIN);
-    if let Ok(target) = fs::read_link(LINK) {
-        if target == Path::new(CLI_BIN) {
-            let _ = fs::remove_file(LINK);
-        }
-    }
-    // bin 目录若已空则一并移除(数据目录保留)
-    if let Some(dir) = Path::new(BIN_PATH).parent() {
-        let _ = fs::remove_dir(dir);
-    }
-    // 轮转配置与日志目录一并清理;日志文件留给用户查阅,不替用户删
+    // 轮转配置是服务的日志附属,随服务走;日志目录仅空时移除,
+    // 日志文件留给用户查阅,不替用户删
     let _ = fs::remove_file(NEWSYSLOG_CONF);
     if let Ok(mut entries) = fs::read_dir(LOG_DIR) {
         if entries.next().is_none() {
             let _ = fs::remove_dir(LOG_DIR);
         }
     }
-    progress(json, rust_i18n::t!("cli.service.removed", plist = PLIST_PATH, bin = BIN_PATH).to_string());
-    progress(json, rust_i18n::t!("cli.service.dataKept", dir = APP_DIR).to_string());
-    json_done(json, serde_json::json!({"result": "ok"}));
+}
+
+/// service uninstall 收尾回执第一行:服务对象路径/名称平台各异,文案收拢在平台
+pub(crate) fn uninstalled_msg() -> String {
+    rust_i18n::t!("cli.service.removed", plist = PLIST_PATH).to_string()
+}
+
+/// 删除工具本体:daemon/CLI 二进制 + PATH 软链 + bin 目录(数据目录不动)。
+/// 顶层 `planet-port uninstall` 在服务卸载后调用。
+/// 返回警告计数(任一删除失败非 NotFound 即计 1),供顶层 uninstall 在
+/// `-j` 回执附 `warnings` 字段——删除类操作假装成功比失败更糟,
+/// 脚本消费方需要能机器可读地感知残留
+pub(crate) fn uninstall_tool(json: bool) -> u32 {
+    let mut warnings = 0u32;
+    for p in [BIN_PATH, CLI_BIN] {
+        if let Err(e) = fs::remove_file(p) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warnings += 1;
+                progress(
+                    json,
+                    rust_i18n::t!("cli.uninstall.removeFailed", path = p, e = e).to_string(),
+                );
+            }
+        }
+    }
+    // PATH 软链仅当确实指向我们的 CLI 才删:不误删用户自建的同名链接
+    if let Ok(target) = fs::read_link(LINK) {
+        if target == Path::new(CLI_BIN) {
+            if let Err(e) = fs::remove_file(LINK) {
+                warnings += 1;
+                progress(
+                    json,
+                    rust_i18n::t!("cli.uninstall.removeFailed", path = LINK, e = e).to_string(),
+                );
+            }
+        }
+    }
+    // bin 目录若已空则移除(数据目录是其父目录,不受影响);残留(如中断
+    // 安装留下的 .tmp)导致非空时如实计入警告
+    if let Err(e) = fs::remove_dir(BIN_DIR) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            warnings += 1;
+            progress(
+                json,
+                rust_i18n::t!("cli.uninstall.removeFailed", path = BIN_DIR, e = e).to_string(),
+            );
+        }
+    }
+    if warnings == 0 {
+        progress(json, rust_i18n::t!("cli.uninstall.removedTool", dir = BIN_DIR).to_string());
+    }
+    warnings
+}
+
+/// 删除数据目录(DATA_DIR + LOG_DIR):仅顶层 uninstall --clear-data 调用。
+/// 删除失败(权限/占用)必须如实警告——隐私清理假装成功比失败更糟
+pub(crate) fn clear_data() -> u32 {
+    let mut warnings = 0u32;
+    for dir in [DATA_DIR, LOG_DIR] {
+        if let Err(e) = fs::remove_dir_all(dir) {
+            // 不存在属幂等清除的常态,不算失败
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warnings += 1;
+                eprintln!(
+                    "{}",
+                    rust_i18n::t!("cli.uninstall.clearFailed", dir = dir, e = e).to_string()
+                );
+            }
+        }
+    }
+    warnings
 }
 
 /// 读取 launchd 记录的服务 pid(pid = 0 或无此键 = 未在运行)
@@ -358,7 +423,7 @@ fn plist_content(bin: &str) -> String {
     <array>
         <string>{bin}</string>
         <string>--config-dir</string>
-        <string>{APP_DIR}</string>
+        <string>{DATA_DIR}</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

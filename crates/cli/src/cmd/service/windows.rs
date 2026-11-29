@@ -26,7 +26,8 @@ use windows_sys::Win32::System::Registry::{
 const SERVICE_NAME: &str = "planetportd";
 const SERVICE_DISPLAY: &str = "Planet Port Daemon";
 const BIN_DIR: &str = r"C:\Program Files\planet-port";
-const DATA_DIR: &str = r"C:\ProgramData\planet-port";
+/// 数据目录(--config-dir;--clear-data 的清除对象)
+pub(crate) const DATA_DIR: &str = r"C:\ProgramData\planet-port";
 pub(crate) const BIN_PATH: &str = r"C:\Program Files\planet-port\planet-portd.exe";
 pub(crate) const CLI_BIN: &str = r"C:\Program Files\planet-port\planet-port.exe";
 /// wintun.dll 与两枚 exe 同目录随装:tun-rs 建 wintun 适配器时从加载目录取
@@ -165,7 +166,11 @@ pub(crate) fn install_cli(cli_src: &Path, daemon_src: &Path, installed: bool, js
     ensure_wintun(json);
 }
 
-pub(crate) fn uninstall(json: bool) {
+/// 服务卸载的「做事」层:停服务 + sc delete + NRPT 规则清理(NRPT 不清会持续
+/// 劫持 DNS,必须随服务一起走),不出收尾回执(removed/dataKept/json_done 由
+/// 调用方打)——service 入口与顶层 `planet-port uninstall` 都复用本层,各自出
+/// 回执,否则顶层复用后「文件保留/删除」两说自相矛盾
+pub(crate) fn uninstall_service(json: bool) {
     if service_exists() {
         stop_service(json);
         if let Err(e) = sc_output(&["delete", SERVICE_NAME]) {
@@ -177,21 +182,72 @@ pub(crate) fn uninstall(json: bool) {
         progress(json, rust_i18n::t!("cli.service.notRunningSkip").to_string());
     }
 
-    // 程序目录清空(数据目录保留,对齐 mac/linux 的「数据留」红线)
-    let _ = std::fs::remove_file(BIN_PATH);
-    let _ = std::fs::remove_file(CLI_BIN);
-    let _ = std::fs::remove_file(WINTUN_DLL);
-    let _ = std::fs::remove_dir(BIN_DIR);
-
-    // NRPT 清理(Task 8 落地前前缀未定,函数内直接跳过)
     cleanup_nrpt_rules(json);
 
-    // Machine PATH 对称移除(失败仅警告)
-    machine_path_remove(json);
+}
 
-    progress(json, rust_i18n::t!("cli.service.winRemoved", name = SERVICE_NAME, dir = BIN_DIR).to_string());
-    progress(json, rust_i18n::t!("cli.service.dataKept", dir = DATA_DIR).to_string());
-    json_done(json, serde_json::json!({"result": "ok"}));
+/// service uninstall 收尾回执第一行:服务对象路径/名称平台各异,文案收拢在平台
+pub(crate) fn uninstalled_msg() -> String {
+    rust_i18n::t!("cli.service.winRemoved", name = SERVICE_NAME).to_string()
+}
+
+/// 删除工具本体:程序目录三件套 + Machine PATH 对称移除(CLI 可发现性,
+/// 失败仅警告)。数据目录不动;顶层 `planet-port uninstall` 在服务卸载后调用。
+/// 返回警告计数(任一删除失败非 NotFound 即计 1),供顶层 uninstall 在
+/// `-j` 回执附 `warnings` 字段;失败时不再打 removedTool 假成功
+pub(crate) fn uninstall_tool(json: bool) -> u32 {
+    let mut warnings = 0u32;
+    // Windows 正在运行的 exe 有映像锁:经 planet-port.exe 自身发起卸载时删
+    // CLI_BIN 必失败(从安装路径删 daemon 则不受影响)。删除失败要如实警告,
+    // 静默吞掉会让用户以为已删干净而残留程序目录
+    for exe in [BIN_PATH, CLI_BIN] {
+        if let Err(e) = std::fs::remove_file(exe) {
+            // 不存在属幂等卸载的常态,不算失败
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warnings += 1;
+                progress(
+                    json,
+                    rust_i18n::t!("cli.uninstall.selfDeleteFailed", path = exe, e = e).to_string(),
+                );
+            }
+        }
+    }
+    // exe 残留时 BIN_DIR 必然非空删不掉,一并计入警告而非静默
+    for path in [WINTUN_DLL, BIN_DIR] {
+        let r = if path == BIN_DIR {
+            std::fs::remove_dir(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+        if let Err(e) = r {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warnings += 1;
+                progress(
+                    json,
+                    rust_i18n::t!("cli.uninstall.removeFailed", path = path, e = e).to_string(),
+                );
+            }
+        }
+    }
+    machine_path_remove(json);
+    if warnings == 0 {
+        progress(json, rust_i18n::t!("cli.uninstall.removedTool", dir = BIN_DIR).to_string());
+    }
+    warnings
+}
+
+/// 删除数据目录:仅顶层 uninstall --clear-data 调用
+pub(crate) fn clear_data() -> u32 {
+    if let Err(e) = std::fs::remove_dir_all(DATA_DIR) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "{}",
+                rust_i18n::t!("cli.uninstall.clearFailed", dir = DATA_DIR, e = e).to_string()
+            );
+            return 1;
+        }
+    }
+    0
 }
 
 pub(crate) fn start(json: bool) {

@@ -147,6 +147,12 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// 卸载工具自身:停服务、删二进制与 PATH 入口(数据目录保留,--clear-data 一并清除,需 root)
+    Uninstall {
+        /// 同时删除数据目录(planet 配置/身份等全部本地数据)
+        #[arg(long)]
+        clear_data: bool,
+    },
     /// Show event log
     Events {
         #[arg(long, default_value_t = 40)]
@@ -214,11 +220,15 @@ fn main() {
         .clone()
         .or_else(|| std::env::var("PLANET_PORT_PLANET").ok().filter(|s| !s.is_empty()));
 
-    // service / install 子命令不经 REST client(全新机器上无 token 也须能安装)
+    // service / install / uninstall 子命令不经 REST client(全新机器上无 token 也须能安装)
     let result = match &cli.command {
         Command::Service { cmd } => cmd::service::run((*cmd).clone(), json),
         Command::Install { yes } => {
             cmd::install::run(*yes, json);
+            Ok(())
+        }
+        Command::Uninstall { clear_data } => {
+            cmd::uninstall::run(*clear_data, json);
             Ok(())
         }
         other => {
@@ -323,8 +333,8 @@ fn dispatch(
     json: bool,
 ) -> Result<(), CliError> {
     match command {
-        Command::Service { .. } | Command::Install { .. } => {
-            unreachable!("service/install 在 main 中单独分流")
+        Command::Service { .. } | Command::Install { .. } | Command::Uninstall { .. } => {
+            unreachable!("service/install/uninstall 在 main 中单独分流")
         }
         Command::Info => cmd::query::info(client, query_filter, json),
         Command::Listnetworks => cmd::query::listnetworks(client, query_filter, json),

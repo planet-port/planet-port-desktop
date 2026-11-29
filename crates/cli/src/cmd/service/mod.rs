@@ -19,8 +19,11 @@ use linux as platform;
 #[cfg(target_os = "windows")]
 use windows as platform;
 
-// install.rs 依赖的平台落盘入口与 CLI 安装路径(其余常量仅平台内部使用)
-pub(crate) use platform::{install_cli, CLI_BIN};
+// install.rs 依赖的平台落盘入口与 CLI 安装路径;uninstall.rs 依赖的服务卸载
+// 「做事」层/工具本体删除/数据清除入口与数据目录位置(其余常量仅平台内部使用)
+pub(crate) use platform::{
+    clear_data, install_cli, uninstall_service, uninstall_tool, DATA_DIR, CLI_BIN,
+};
 
 use crate::client::{CliError, Client};
 use crate::output::print_json;
@@ -33,7 +36,7 @@ use std::path::Path;
 pub enum ServiceCmd {
     /// 安装系统服务(launchd/systemd,拷贝二进制并写服务定义,需 root)
     Install,
-    /// 卸载系统服务(卸载并删除二进制,数据目录保留,需 root)
+    /// 卸载系统服务(不删二进制与数据,需 root)
     Uninstall,
     /// 启动 daemon(经系统服务管理器,需 root)
     Start,
@@ -60,7 +63,7 @@ pub fn run(cmd: ServiceCmd, json: bool) -> Result<(), CliError> {
         }
         ServiceCmd::Uninstall => {
             require_root();
-            platform::uninstall(json);
+            uninstall(json);
         }
         ServiceCmd::Start => {
             require_root();
@@ -114,6 +117,19 @@ pub(crate) fn require_root() {
 /// install.rs 步骤 4 转发:服务安装(装载/拉起)交给平台实现
 pub(crate) fn install(json: bool) {
     platform::install(json);
+}
+
+/// `service uninstall` 完整流程:平台「做事」层 + 服务侧收尾回执。顶层
+/// `planet-port uninstall` 只复用做事层(uninstall_service)并自出回执,
+/// 不经本函数——否则「文件保留/删除」两说自相矛盾
+fn uninstall(json: bool) {
+    platform::uninstall_service(json);
+    progress(json, platform::uninstalled_msg());
+    progress(
+        json,
+        rust_i18n::t!("cli.service.dataKept", dir = DATA_DIR).to_string(),
+    );
+    json_done(json, serde_json::json!({"result": "ok"}));
 }
 
 /// 二进制更新用「临时文件 + rename」原子替换:直接 fs::copy 覆盖正在运行的

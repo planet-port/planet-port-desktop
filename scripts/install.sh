@@ -261,8 +261,8 @@ echo "安装完成: ${VERSION} (${TRIPLE})"
 echo "  CLI:      ${LINK}"
 echo "  二进制:   ${APP_BIN}/"
 if [[ "$PLATFORM" == "macos" ]]; then
-    echo "  卸载:     sudo ${LINK} service uninstall && sudo rm ${LINK}"
+    echo "  卸载:     sudo planet-port uninstall [--clear-data]"
 else
     echo "  服务:     /etc/systemd/system/planet-portd.service"
-    echo "  卸载:     sudo ${LINK} service uninstall && sudo rm -f /usr/local/bin/planet-port /usr/local/bin/planet-portd"
+    echo "  卸载:     sudo planet-port uninstall [--clear-data]"
 fi

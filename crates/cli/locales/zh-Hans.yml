@@ -84,8 +84,8 @@
   cli.service.linkRealMissing: "真身 %{real} 不存在,跳过软链 %{link} 建立;请重新运行 planet-port install"
   cli.service.unloaded: "已卸载运行中的服务 %{label}"
   cli.service.notRunningSkip: "服务未在运行,跳过卸载步骤"
-  cli.service.removed: "已删除 %{plist} 与 %{bin}"
-  cli.service.dataKept: "数据目录已保留:%{dir}"
+  cli.service.removed: "已卸载服务并删除 %{plist}"
+  cli.service.dataKept: "二进制与数据目录均保留:%{dir}"
   cli.install.binaryMissing: "同目录缺少 %{name},无法安装(发布包需含 planet-port 与 planet-portd):%{dir}"
   cli.install.linkFailed: "建立软链 %{link} 失败:%{e}"
   cli.install.linked: "已建立软链:%{link} → %{bin}"
@@ -139,7 +139,7 @@
   cli.service.stopTimeoutWin: "停止超时(30s),服务仍未退出;可用 `sc.exe query %{name}` 查看服务状态"
   cli.service.forceKilled: "服务未在期限内退出,已强制结束进程"
   cli.service.failureRestarted: "进程被强制结束,但失败恢复策略已将其重新拉起"
-  cli.service.winRemoved: "已删除 Windows 服务 %{name}(程序目录 %{dir})"
+  cli.service.winRemoved: "已删除 Windows 服务 %{name}"
   cli.service.pathAdded: "已加入 PATH: %{dir}(重开终端后 planet-port 可直接使用)"
   cli.service.pathRemoved: "已从 PATH 移除: %{dir}"
   cli.service.pathFailed: "PATH %{action} 失败(不影响安装/卸载): %{e}"
@@ -147,6 +147,14 @@
   cli.service.logsUnsupported: "Windows 服务日志未落盘,`service logs` 暂不支持"
   cli.service.nrptCleaned: "已清理本产品 NRPT 规则(前缀 %{prefix})"
   cli.service.nrptCleanFailed: "清理 NRPT 规则失败: %{e}"
+
+  # ---- 顶层 uninstall(删除工具自身) ----
+  cli.uninstall.removedTool: "已删除工具本体(二进制与 PATH 入口): %{dir}"
+  cli.uninstall.dataCleared: "数据目录已删除: %{dir}"
+  cli.uninstall.dataKept: "未加 --clear-data,数据目录保留: %{dir}"
+  cli.uninstall.selfDeleteFailed: "警告:%{path} 删除失败(文件被占用): %{e},请手动删除或重启后删除"
+  cli.uninstall.clearFailed: "警告:数据目录 %{dir} 删除失败: %{e},请手动清除"
+  cli.uninstall.removeFailed: "警告:%{path} 删除失败: %{e},请手动删除"
 
   # ---- 定位类错误(人话改写,见 main.rs die)----
   cli.error.planetAmbiguous: "error: 登记了多个 planet,请用 --planet 指定目标:"

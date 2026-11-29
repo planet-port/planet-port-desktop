@@ -6,6 +6,7 @@ pub mod planet;
 pub mod query;
 pub mod service;
 pub mod share;
+pub mod uninstall;
 
 use crate::client::{CliError, Client};
 use planet_port_api::endpoints;

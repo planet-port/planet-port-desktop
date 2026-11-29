@@ -569,12 +569,12 @@ export PLANET_PORT_PLANET=3530253632
 
 ## service 服务管理
 
-install/uninstall/start/stop 需 root;进度提示走 stderr,`-j` 时 stdout 仅回执 JSON。
+install / uninstall / start / stop 需 root(顶层 `install` / `uninstall` 与 `service` 子命令同);进度回执文本模式走 stdout、`-j` 时转 stderr,`-j` 时 stdout 仅回执 JSON。
 
 | 命令 | stdout(text) | stdout(-j) |
 |---|---|---|
-| `service install` ▣ | 安装进度各步(stderr),无数据行 | `{"result":"ok"}`(重入附 `"idempotent":true`) |
-| `service uninstall` ▣ | 同上 | `{"result":"ok"}` |
+| `service install` ▣ | 安装进度各步(文本模式走 stdout),无数据行 | `{"result":"ok"}`(重入附 `"idempotent":true`) |
+| `service uninstall` ▣ | 卸载进度各步(文本模式走 stdout),收尾两行回执:`已卸载服务并删除 <plist/unit 路径>` + `二进制与数据目录均保留:<数据目录>`——只拆服务定义,文件全保留 | `{"result":"ok"}` |
 | `service start` ▣ | 同上 | `{"result":"ok","port":9998}` / 超时 `{"result":"error"}` |
 | `service stop` ▣ | 同上 | `{"result":"ok"}` / `{"result":"error"}` / KeepAlive 拉起 `{"result":"warning"}` |
 | `service logs` ❇ | daemon 日志原文(默认末 50 行) | —(无 -j) |
@@ -587,6 +587,35 @@ install/uninstall/start/stop 需 root;进度提示走 stderr,`-j` 时 stdout 仅
   gozi25: ONLINE 59ms,网络 2 个
   official: stopped,网络 1 个
 ```
+
+## uninstall — 删除工具自身 ▣(顶层,需 root)
+
+`service uninstall` 之后继续删二进制与 PATH 入口;数据目录默认保留,
+`--clear-data` 才一并删除。文本模式进度与回执走 stdout;`-j` 时进度人话
+走 stderr,stdout 仅回执 JSON。stdout 除下列收尾回执外,还含服务卸载的
+进度行(`已卸载运行中的服务 …` / `服务未在运行,跳过卸载步骤`,macOS
+另有旧版标识清理行),做全量断言时须一并计入:
+
+```
+已删除工具本体(二进制与 PATH 入口): /Library/Application Support/planet-portd/bin
+未加 --clear-data,数据目录保留: /Library/Application Support/planet-portd
+```
+
+服务侧的两行收尾回执(`已卸载服务并删除 <plist>` + `二进制与数据目录均
+保留:<数据目录>`)归 `service uninstall` 入口打印,顶层 uninstall 不再
+代打——先说文件保留再说删除的自相矛盾输出已移除。
+
+`--clear-data` 时末一行换成 `数据目录已删除: <数据目录>`(macOS 连
+`/Library/Logs/planet-portd` 一并删除)。
+
+删除失败不假报成功:任一二进制/软链/目录/数据目录删除失败(不存在除外)
+时,对应的 `已删除工具本体` / `数据目录已删除` 回执**不再输出**,改为
+stderr 警告(`警告:<路径> 删除失败: <原因>` / `警告:数据目录 <目录>
+删除失败: <原因>`,Windows 自删失败为专门的映像锁文案)。
+
+`-j`:stdout 仅 `{"result":"ok"}`;存在删除失败时附警告计数
+`{"result":"ok","warnings":<n>}`(成功路径保持两字段形态不变),进度人话
+与警告走 stderr,退出码仍为 0——部分成功不算整体失败。
 
 ---
 
@@ -610,6 +639,6 @@ install/uninstall/start/stop 需 root;进度提示走 stderr,`-j` 时 stdout 仅
 |---|---|
 | 0 | 成功 |
 | 1 | 运行错误(API 4xx/5xx、IO) |
-| 2 | 用法错误、planet 歧义、service 组未以 root 运行 |
+| 2 | 用法错误、planet 歧义、需 root 命令(install / uninstall / service 组)未以 root 运行 |
 | 3 | daemon 不在线 |
 | 130 | 用户中止(remove / install 交互确认拒绝) |

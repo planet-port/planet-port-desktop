@@ -141,8 +141,9 @@ cmd 中同样可执行(特例同上文在线安装节)。
 - **PATH 自动注册(Machine 级)**:安装时自动把 `C:\Program Files\planet-port`
   写入系统 PATH 并广播环境变更,重开终端后 `planet-port` 可直接使用;卸载时
   自动移除。已开着的终端读的是启动时环境快照,需重开窗口。
-- **无 sudo,用管理员令牌**:install / uninstall / start / stop 校验管理员
-  权限,非管理员提示并退出码 2(对齐 unix 的 root 校验);
+- **无 sudo,用管理员令牌**:install / uninstall(顶层与 service 子命令)/
+  start / stop 校验管理员权限,非管理员提示并退出码 2(对齐 unix 的 root
+  校验);
 - **升级会先停旧服务**:运行中的 daemon 锁着 exe 映像,install 自动
   stop → delete → 等「标记待删」落定后重装(unix 靠 rename 免停的通道在
   Windows 不存在);版本差异确认(`--yes` / 拒绝退出码 130)与升级兜底
@@ -155,9 +156,14 @@ cmd 中同样可执行(特例同上文在线安装节)。
 ### 卸载与验证
 
 ```powershell
-& 'C:\Program Files\planet-port\planet-port.exe' service uninstall
-# 停服务 + sc delete + 删程序目录三件套 + 按前缀清理本产品 NRPT 规则;数据目录保留
+& 'C:\Program Files\planet-port\planet-port.exe' uninstall
+# 停服务 + sc delete + 按前缀清理本产品 NRPT 规则 + 删程序目录三件套与 Machine PATH 入口;数据目录保留
+# 注意:planet-port.exe 自身因映像锁无法自删,会输出警告,需手动删除或重启后删
 
+& 'C:\Program Files\planet-port\planet-port.exe' uninstall --clear-data
+# 在上者基础上连数据目录 C:\ProgramData\planet-port 一并删除(彻底清除)
+
+& 'C:\Program Files\planet-port\planet-port.exe' service uninstall   # 只卸服务定义(SCM),程序目录/PATH/数据目录全保留
 & 'C:\Program Files\planet-port\planet-port.exe' service status   # 运行中(端口 9998);未安装/未运行退出码 3
 & 'C:\Program Files\planet-port\planet-port.exe' info
 sc.exe query planetportd
@@ -225,11 +231,13 @@ sudo ./target/release/planet-port install
 - **卸载**:
 
 ```bash
-sudo planet-port service uninstall   # 停服务、删二进制/软链/plist/unit;数据目录保留
+sudo planet-port uninstall            # 停服务、删二进制/软链/plist/unit;数据目录保留
+sudo planet-port service uninstall    # 只卸服务定义(launchd plist / systemd unit),文件全保留
 
-# 彻底清除(可选):
-sudo rm -rf "/Library/Application Support/planet-portd"   # macOS
-sudo rm -rf /var/lib/planet-portd                          # Linux
+# 要连数据目录一起清除,须在 uninstall 时直接带上 --clear-data(一次到位;
+# 它是 uninstall 的参数,不是追加步骤——上一步执行完 CLI 已删,再补会
+# command not found):
+sudo planet-port uninstall --clear-data   # 连数据目录与日志(macOS)一并删除
 ```
 
 ## 验证

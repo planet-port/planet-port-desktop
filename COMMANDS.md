@@ -12,7 +12,7 @@ share)统一走 `planet` 子命令,均不与 zerotier-cli 现有命令冲突。
 |---|---|---|
 | [网络命令](#网络命令需指定网络) | 使用时需指定网络 | networkinfo / join / leave / remove / set / get / share |
 | [行星命令](#行星命令操作对象为行星或行星下资源) | 操作对象为行星或行星下资源 | planet 子命令(add / remove / list / show / rename / enable / disable / set-relay / export / share)、use、orbit / deorbit / listmoons / moon import |
-| [应用命令](#应用命令跨行星聚合与应用生命周期) | 跨行星聚合视图与应用生命周期 | info / listnetworks / listpeers / dump / events / identity / install / service |
+| [应用命令](#应用命令跨行星聚合与应用生命周期) | 跨行星聚合视图与应用生命周期 | info / listnetworks / listpeers / dump / events / identity / install / uninstall / service |
 
 分组仅是文档视角,不改变命令行为。
 
@@ -181,12 +181,18 @@ zerotier-one 并存时,导入官方身份可让两套客户端共用同一节点
 
 Windows 上 `install` 同样可用:把同目录三件套(planet-port.exe / planet-portd.exe / wintun.dll)拷到 `C:\Program Files\planet-port\` 后接 `service install`;需管理员令牌(退出码语义同 root);升级时因 exe 映像锁会先停旧服务再重装(unix 的 rename 免停通道在 Windows 不存在),版本确认 / `--yes` / `-j` 约束与升级兜底(planet 自动恢复)不变。
 
+### 卸载
+
+| 命令 | 说明 |
+|---|---|
+| `uninstall [--clear-data]` | 需 root:删除工具自身,按反序回收 install 的三步——先 `service uninstall` 停服务并删服务定义,再删二进制与 PATH 入口(macOS 删 `/Library/Application Support/planet-portd/bin/` 下两二进制与指向本产品的 `/usr/local/bin/planet-port` 软链;Linux 删 `/usr/local/bin/planet-port{,d}` 入口与 `/usr/local/lib/planet-port/bin` 真身目录;Windows 删 `C:\Program Files\planet-port\` 三件套并移除 Machine PATH;注意 Windows 的 exe 有映像锁,**经 planet-port.exe 自身发起卸载时该 exe 无法自删**,会输出警告提示手动删除或重启后删);**删除失败不假报成功**:任一删除失败(不存在除外)时「已删除工具本体 / 数据目录已删除」回执不再输出,改为 stderr 警告;**数据目录默认保留**(回执给出路径),`--clear-data` 才一并删除(macOS 连 `/Library/Logs/planet-portd`;Linux `/var/lib/planet-portd`;Windows `C:\ProgramData\planet-port`)——卸载工具不默认连带毁掉用户数据;文本模式进度与回执走 stdout,`-j` 时进度人话走 stderr、stdout 仅 `{"result":"ok"}`,存在删除失败时附警告计数 `{"result":"ok","warnings":<n>}`(退出码不变) |
+
 ### service 服务管理
 
 | 命令 | 说明 |
 |---|---|
 | `service install` | 需 root,按平台落系统服务:**macOS** 拷贝二进制到 `/Library/Application Support/planet-portd/bin/planet-portd`,写 `/Library/LaunchDaemons/cn.imgozi.d.planetport.daemon.plist` 并 `launchctl bootstrap system/`,RunAtLoad=true(装载即随开机启动)、KeepAlive={SuccessfulExit=false}(崩溃等异常退出自动拉起,SIGTERM 优雅退出不拉起);**Linux** 拷 daemon 到 `/usr/local/bin/planet-portd`,写 `/etc/systemd/system/planet-portd.service` 后 `systemctl daemon-reload + enable + restart`,`Restart=on-failure`(异常退出自动拉起,语义对齐 KeepAlive)、WantedBy=multi-user.target(开机自启);两平台均幂等,重装先卸载旧服务;装完等 daemon 在线确认(仅 Linux,macOS 靠 RunAtLoad 装载即拉起、无在线等待);`-j` 时进度人话走 stderr、stdout 仅 `{"result":"ok"}`(macOS 已装载重入附 `"idempotent":true`) |
-| `service uninstall` | 需 root:**macOS** `launchctl bootout` + 删 plist、daemon/CLI 二进制与 PATH 软链(软链仅当指向本产品时删);**Linux** `systemctl stop + disable + daemon-reload + reset-failed` + 删 unit 与 `/usr/local/bin/` 下两个二进制(无软链层);**数据目录保留**,提示手动 `rm -rf`;`-j` 回执同 install |
+| `service uninstall` | 需 root:**只卸服务,文件全保留**——**macOS** `launchctl bootout` + 删 plist(含旧版标识清理)与 newsyslog 轮转配置(日志文件保留供查阅);**Linux** `systemctl stop + disable + daemon-reload + reset-failed` + 删 unit;二进制/软链/数据目录一律不动(删工具本体走顶层 `uninstall`);`-j` 回执同 install |
 | `service start` | 需 root:macOS `launchctl kickstart -k …` / Linux `systemctl restart planet-portd`(幂等重启);daemon 启动时按派生规则自动恢复 planet;`-j` 成功回执 `{"result":"ok","port":N}`,15s 未在线超时 `{"result":"error"}`(文本模式提示查日志:macOS `daemon.log`、Linux `journalctl -u planet-portd`) |
 | `service stop` | 需 root:macOS `launchctl kill TERM …` / Linux `systemctl stop planet-portd`(自带等优雅退出),命中 daemon 的信号优雅退出路径(逐 planet 红线收尾;**保留运行登记**,start 后按派生规则恢复;`planet disable` 禁用的行星不恢复);`-j` 回执 ok / `{"result":"error"}`(超时,仅 macOS)/ `{"result":"warning"}`(KeepAlive 拉起,仅 macOS);Linux 恒 ok 或硬失败 exit 1 |
 | `service logs [--lines N] [--follow]` | 无需 root:macOS tail daemon 日志(`/Library/Logs/planet-portd/daemon.log`,默认末 50 行),日志文件不存在时退出码 1;Linux 转 `journalctl --no-pager -n N [-f] -u planet-portd`(journald 无"文件缺失"概念,unit 不存在时 journalctl 报错原样透传);`--follow` 持续跟踪,Ctrl+C 退出 |
@@ -197,18 +203,18 @@ Windows 上 `install` 同样可用:把同目录三件套(planet-port.exe / plane
 服务经 `sc.exe` 管理:程序目录 `C:\Program Files\planet-port\`,数据目录
 `C:\ProgramData\planet-port\`(安装时以 icacls 收敛 SYSTEM/Administrators 可写)。
 特权校验为管理员令牌,语义对齐 unix root——install / uninstall / start / stop
-需管理员,非管理员提示并退出码 2;status / logs 无需管理员。
+需管理员(顶层 `install` / `uninstall` 与 `service` 子命令同),非管理员提示并退出码 2;status / logs 无需管理员。
 
 | 命令 | Windows 行为 |
 |---|---|
 | `service install` | 三件套(CLI / daemon / wintun.dll)落 `C:\Program Files\planet-port\`(exe 同目录找到 wintun.dll 才装,缺位报错引导);已装旧服务先 stop → delete 并等「标记待删」落定再重装;`sc create`(binPath 内嵌 `--service --config-dir`,`start= auto` 开机自启)+ `sc failure … reset= 86400 actions= restart/5000`(异常死亡 5s 后 SCM 拉起,对齐 KeepAlive)+ start 等 15s 在线(超时提示 `sc.exe query planetportd`,服务已建不算安装失败) |
-| `service uninstall` | stop + `sc delete` + 删程序目录三件套与目录本身 + 按 Comment 前缀 `planet-port:` 清理本产品 NRPT 规则(不触碰他产品规则);**数据目录保留**,提示已保留路径 |
+| `service uninstall` | stop + `sc delete` + 按 Comment 前缀 `planet-port:` 清理本产品 NRPT 规则(不触碰他产品规则);程序目录/Machine PATH/数据目录一律不动(删工具本体走顶层 `uninstall`),提示已保留路径 |
 | `service start` | 服务 RUNNING 时先 stop 再 start(幂等重启,对齐 kickstart -k);15s 未在线 `-j` 回 `{"result":"error"}` |
 | `service stop` | `sc stop` 后等真正 STOPPED(30s,超时 taskkill /F 强杀);强杀属异常死亡,会触发 failure 策略 5s 拉回——等满该窗口如实报告,被拉回时 `-j` 回 `{"result":"warning"}`(对齐 macOS) |
 | `service logs` | **不支持**:Windows 服务 stdout/stderr 不落盘(SCM 无重定向),报错退出码 1 |
 | `service status` | 在线判定与退出码同 mac/linux;不在线时按 `sc query` 区分「未安装」(查无此服务)/「已安装未运行」(附 SCM 状态名与 pid),退出码 3;sc 输出标签在非英文系统本地化,按 STATE 数值为主解析 |
 
-卸载:`& 'C:\Program Files\planet-port\planet-port.exe' service uninstall`。安装路径详见 [docs/install.md](docs/install.md) 的 Windows 章节。
+卸载:`& 'C:\Program Files\planet-port\planet-port.exe' uninstall [--clear-data]`(删服务 + 程序目录 + Machine PATH 入口;数据目录默认保留,`--clear-data` 一并删除;planet-port.exe 自身因映像锁无法自删,会输出警告,需手动删除或重启后删)。安装路径详见 [docs/install.md](docs/install.md) 的 Windows 章节。
 
 ## 行为说明
 
@@ -234,7 +240,7 @@ Windows 上 `install` 同样可用:把同目录三件套(planet-port.exe / plane
 |---|---|
 | 0 | 成功 |
 | 1 | 运行错误(API 4xx/5xx、IO 错误) |
-| 2 | 用法错误(非法参数、未知 set key)、planet 歧义(409 + 候选列表)、service 组需 root(install/uninstall/start/stop 未以 root 运行;Windows 对应管理员令牌缺失,同码) |
+| 2 | 用法错误(非法参数、未知 set key)、planet 歧义(409 + 候选列表)、需 root 命令未提权(install / uninstall / service 组的 install/uninstall/start/stop;Windows 对应管理员令牌缺失,同码) |
 | 3 | daemon 不在线,提示 `planet-portd is not running (try: planet-port service start)` |
 | 130 | 用户中止:`planet remove` / `install` 确认拒绝 |
 
