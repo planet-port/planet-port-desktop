@@ -101,6 +101,11 @@ export function AlertDialogContent({
         data-slot="alert-dialog-content"
         data-testid={testId}
         aria-describedby={undefined}
+        // 挂载抢焦必须阻断,机制与理由同 ui-x/Dialog:ConfirmDialog 常挂在
+        // 抽屉/弹窗树内,抢焦 focusin 会被下层 DismissableLayer 判为
+        // focus-outside 连锁关层;modal 下 FocusScope trap 仍会在 Tab 时
+        // 拉焦进弹层,阻断无焦点死区
+        onOpenAutoFocus={e => e.preventDefault()}
         className={cn(dialogSurfaceClasses, dialogMotionClasses(entered), className)}
         {...props}
       >
