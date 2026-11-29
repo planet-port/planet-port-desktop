@@ -86,31 +86,27 @@ pub fn bind_secondary(mut rng: impl FnMut() -> u32) -> Option<UdpSocket> {
 
 /// wire_send 单包选路决策(纯函数,驱动线程执行)。
 ///
-/// 官方语义对照:
-/// - localSocket==0 或 -1:核心不指定 → 绑定 socket 全集各发一份(官方 udpSendAll;核心探测 HELLO 固定传 -1,见 Peer.cpp sendHELLO);
-/// - localSocket==TCP 哨兵:核心要求走 TCP 学到的路径 → 仅入隧道;
-/// - 其它:指定 socket(副口 fd 匹配则副口发,否则主口);
+/// 官方语义对照(OneService.cpp:4466-4479 / Binder.hpp udpSendAll):
+/// - localSocket ∈ {0, -1, TCP 哨兵}:核心不指定(或遗留哨兵)→ 该行星
+///   绑定 socket 全集各发一份(udpSendAll;核心探测 HELLO 固定传 -1,见
+///   Peer.cpp sendHELLO)。TCP 哨兵归入 All 而非隧道:隧道收包已改喂 -1
+///   (Task 5,OneService.cpp:3769 语义),核心不会再经新路径学到哨兵,
+///   它只可能来自旧持久化路径(peers.d 残留),官方语义下这类路径的后续
+///   包本就走全部 UDP socket(keepalive 打通任一 UDP 即自然 fail-forward);
+/// - 其它正值:核心指定的 socket → 精确单发(数据包不冗余,冗余只发生在
+///   探测类,与官方一致);fd 已不在服务层 socket 集中(换绑/增删后的旧
+///   值)→ 执行侧回落 All(修一期遗留 Minor:旧值此前会静默改走主口假成功);
 /// - mirror_tcp:隧道 Established 期间,global IPv4 的 UDP 发包同时镜像进
-///   隧道(官方 nodeWirePacketSendFunction:隧道存在即追加 writeq)。
-pub fn plan_wire(
-    local_socket: i64,
-    secondary_local: Option<i64>,
-    tcp_open: bool,
-    dst: SocketAddr,
-) -> WirePlan {
-    if local_socket == TCP_LOCAL_SOCKET {
-        return WirePlan { udp: vec![WireRoute::Tcp], mirror_tcp: false };
-    }
-    let udp = if local_socket == 0 || local_socket == -1 {
-        let mut v = vec![WireRoute::Primary];
-        if secondary_local.is_some() {
-            v.push(WireRoute::Secondary);
-        }
-        v
-    } else if Some(local_socket) == secondary_local {
-        vec![WireRoute::Secondary]
+///   隧道(nodeWirePacketSendFunction:隧道存在即追加 writeq)。哨兵/未指定
+///   路径同样参与镜像——隧道学到的路径其 keepalive 就是「UDP 全发 + 隧道
+///   追加」,与官方一致。
+pub fn plan_wire(local_socket: i64, tcp_open: bool, dst: SocketAddr) -> WirePlan {
+    // TCP 哨兵与 0/-1 同判(理由见上);不做提前 return,让 mirror_tcp 照常
+    // 计算——遗留隧道路径的 keepalive 同样要「UDP 全发 + 隧道追加」
+    let udp = if local_socket == TCP_LOCAL_SOCKET || local_socket == 0 || local_socket == -1 {
+        vec![WireRoute::All]
     } else {
-        vec![WireRoute::Primary]
+        vec![WireRoute::Specific(local_socket)]
     };
     let mirror_tcp = tcp_open
         && matches!(dst, SocketAddr::V4(v4) if is_global_ipv4(*v4.ip()));
@@ -119,8 +115,13 @@ pub fn plan_wire(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireRoute {
-    Primary,
-    Secondary,
+    /// 核心 localSocket 未指定(0/-1/遗留 TCP 哨兵)→ 该行星 socket 全集各发一份
+    All,
+    /// 核心指定 socket(localSocket 为真实 fd/SOCKET 句柄值)→ 精确单发;
+    /// 执行侧找不到对应 socket 时回落 All
+    Specific(i64),
+    /// 隧道路径。二期起 plan_wire 不再产出(plan_wire 对哨兵按 All 容忍),
+    /// 变体保留供发送执行侧的 mirror/哨兵判定与后续 forceTcpRelay(三期)使用
     Tcp,
 }
 

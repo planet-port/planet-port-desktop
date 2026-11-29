@@ -1736,44 +1736,54 @@ unsafe extern "C" fn wire_send(
     } else {
         std::slice::from_raw_parts(data as *const u8, len as usize)
     };
-    // 副口 fd 每次现取(换绑后核心可能仍按旧 fd 发——旧 socket 已 drop,
-    // secondary_local 自然取到新值;核心旧路径条目会因无回包过期,官方同款)
-    let secondary_local = inner.secondary.as_ref().map(|s| {
-        #[cfg(not(windows))]
-        {
-            s.as_raw_fd() as i64
-        }
-        #[cfg(windows)]
-        {
-            s.as_raw_socket() as i64
-        }
-    });
-    // TCP 隧道状态(仅驱动线程读写):Established 时 global IPv4 出包镜像入隧道,
-    // TCP 哨兵路径(核心指定)不依赖本值
+    // TCP 隧道状态(仅驱动线程读写):Established 时 global IPv4 出包镜像入隧道
     let tcp_open = inner.tcp_state == TcpTunnelState::Established;
-    let plan = transport::plan_wire(local_socket, secondary_local, tcp_open, addr);
-    // 返回语义 = 官方「任一路成功即 0」:冗余通道(主/副口)互不连坐,
-    // 全部失败才报 -1 让核心按路径失败处理
+    let plan = transport::plan_wire(local_socket, tcp_open, addr);
+    // 发送 socket 全集与对应的 localSocket 身份值(过渡态:主口 + 副口;
+    // Task 3 换为逐地址绑定池全集)。仅驱动线程触达(回调发生在驱动线程
+    // process* 内),无并发
+    let mut socks: Vec<&UdpSocket> = vec![&inner.udp];
+    if let Some(s) = &inner.secondary {
+        socks.push(s);
+    }
+    let ids: Vec<i64> = socks.iter().map(|s| sock_id(s)).collect();
+    // 返回语义 = 官方「任一路成功即 0」:冗余通道互不连坐,全部失败才报 -1
+    // 让核心按路径失败处理
     let mut sent = false;
     for route in &plan.udp {
-        let sock = match route {
-            transport::WireRoute::Secondary => inner.secondary.as_ref(),
-            // TCP 哨兵路径:核心指定走隧道,不落任何 UDP socket
-            transport::WireRoute::Tcp => None,
-            transport::WireRoute::Primary => Some(&inner.udp),
-        };
-        if let Some(s) = sock {
-            if s.send_to(bytes, addr).is_ok() {
-                sent = true;
+        match route {
+            // 二期起 plan_wire 不再产出;变体保留(Task 5 后哨兵走 All)
+            transport::WireRoute::Tcp => {}
+            transport::WireRoute::All => {
+                for s in &socks {
+                    if s.send_to(bytes, addr).is_ok() {
+                        sent = true;
+                    }
+                }
             }
+            transport::WireRoute::Specific(fd) => match ids.iter().position(|id| id == fd) {
+                // 指定 socket 精确单发:数据包不冗余(官方同款)
+                Some(i) => {
+                    if socks[i].send_to(bytes, addr).is_ok() {
+                        sent = true;
+                    }
+                }
+                // fd 已不在服务层 socket 集中(换绑/增删后的旧值)→ 回落全集。
+                // 旧实现这里静默改走主口假成功(一期遗留 Minor)
+                None => {
+                    for s in &socks {
+                        if s.send_to(bytes, addr).is_ok() {
+                            sent = true;
+                        }
+                    }
+                }
+            },
         }
     }
-    // TCP 镜像/哨兵发送:编码为伪 TLS 帧后投给 TCP 线程。try_send 满即丢
+    // TCP 镜像发送:编码为伪 TLS 帧后投给 TCP 线程。try_send 满即丢
     // (对齐官方 writeq,不阻塞驱动线程),通道断开(TCP 线程已退出)同样
     // 忽略;成功入队计一路成功
-    let use_tcp = plan.mirror_tcp
-        || plan.udp.iter().any(|r| matches!(r, transport::WireRoute::Tcp));
-    if use_tcp {
+    if plan.mirror_tcp {
         if let SocketAddr::V4(v4) = addr {
             let mut frame = Vec::with_capacity(bytes.len() + 12);
             transport::codec::encode_frame(&v4, bytes, &mut frame);
@@ -1901,6 +1911,20 @@ unsafe extern "C" fn path_check(
         }
     }
     1
+}
+
+/// socket 的 localSocket 身份值(Unix = fd,Windows = SOCKET 句柄值)。
+/// 与收包侧喂 processWirePacket 的值必须同源——核心按 (远端地址, localSocket)
+/// 二元组识别路径,两端不一致即路径身份断裂
+fn sock_id(s: &UdpSocket) -> i64 {
+    #[cfg(not(windows))]
+    {
+        s.as_raw_fd() as i64
+    }
+    #[cfg(windows)]
+    {
+        s.as_raw_socket() as i64
+    }
 }
 
 /// socket 本地端口(取不到时 0,快照侧以 0 视为无效端口)。
