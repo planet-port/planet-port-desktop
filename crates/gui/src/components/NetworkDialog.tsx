@@ -62,8 +62,12 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
   /// 即时生效统一通道:单字段 PATCH,成功静默失效缓存(无成功 toast,
   /// 失败 toast + 调用方回滚本地态)
   const apply = useMutation({
-    mutationFn: (body: { routeViaZeroTier?: boolean; dnsMode?: string; customDns?: string[] }) =>
-      api.setNetwork(row.nwid, body, row.planet),
+    mutationFn: (body: {
+      routeViaZeroTier?: boolean;
+      dnsMode?: string;
+      customDns?: string[];
+      routesDisabled?: { target: string; via: string | null }[];
+    }) => api.setNetwork(row.nwid, body, row.planet),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['networks'] });
       void qc.invalidateQueries({ queryKey: ['status'] });
@@ -78,6 +82,19 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
       if (next.has(i)) next.delete(i);
       else next.add(i);
       return next;
+    });
+  };
+  /// 每条路由启停(即时生效):routesDisabled 全量替换——以列表当前态为
+  /// 基准翻转目标行,失败靠 invalidate 重取兜底(与 dnsMode 即时通道同级)
+  const toggleRouteEnabled = (i: number, next: boolean) => {
+    if (disconnected) return;
+    const r = row.managedRoutes[i];
+    const entry = { target: r.target, via: r.via };
+    const rest = row.managedRoutes
+      .filter((x, j) => j !== i && x.disabled)
+      .map(x => ({ target: x.target, via: x.via }));
+    apply.mutate({
+      routesDisabled: next ? rest : [...rest, entry],
     });
   };
   const setMode = (m: string) => {
@@ -175,14 +192,22 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
             row.managedRoutes.map((r, i) => (
               <div className="kv" key={`${r.target}/${r.via ?? ''}/${i}`}>
                 <span>{t('networks.routeLabel', { index: i + 1 })}</span>
-                <button
-                  className={`${linkCls} mono ${r.via ? 'text-foreground' : 'text-[var(--muted)]'}`}
-                  disabled={!r.via}
-                  title={r.via ? t('networks.routeToggleHint') : t('networks.directRoute')}
-                  onClick={() => toggleRoute(i, r.via)}
-                >
-                  {expandedRoutes.has(i) && r.via ? `via ${r.via}` : r.target}
-                </button>
+                <span className="kv-val">
+                  <button
+                    className={`${linkCls} mono ${r.via && !r.disabled ? 'text-foreground' : 'text-[var(--muted)]'}`}
+                    disabled={!r.via}
+                    title={r.via ? t('networks.routeToggleHint') : t('networks.directRoute')}
+                    onClick={() => toggleRoute(i, r.via)}
+                  >
+                    {expandedRoutes.has(i) && r.via ? `via ${r.via}` : r.target}
+                  </button>
+                  <Switch
+                    checked={!r.disabled}
+                    onCheckedChange={(next: boolean) => toggleRouteEnabled(i, next)}
+                    disabled={disconnected}
+                    aria-label={t('networks.routeDisableHint', { target: r.target })}
+                  />
+                </span>
               </div>
             ))
           )}

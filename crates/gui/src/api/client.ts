@@ -41,7 +41,12 @@ export const api = {
   removeNetwork: (nwid: string, planet?: string) => cmd('remove_network', { nwid, planet: planet ?? null }),
   setNetwork: (
     nwid: string,
-    body: { routeViaZeroTier?: boolean; dnsMode?: string; customDns?: string[] },
+    body: {
+      routeViaZeroTier?: boolean;
+      dnsMode?: string;
+      customDns?: string[];
+      routesDisabled?: { target: string; via: string | null }[];
+    },
     planet?: string,
   ) => cmd('set_network', { nwid, body, planet: planet ?? null }),
   peers: (planet?: string) => cmd<{ peers: PeerEntry[] }>('get_peers', { planet: planet ?? null }),

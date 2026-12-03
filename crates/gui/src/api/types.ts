@@ -48,6 +48,8 @@ export interface PlanetDetail {
 export interface RouteLine {
   target: string;
   via: string | null;
+  /// daemon 侧按停用清单计算:true = 此条不装入系统路由表
+  disabled?: boolean;
 }
 
 export interface NetworkEntry {
