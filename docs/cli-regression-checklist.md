@@ -12,9 +12,9 @@
   servers 为空(不再托管)或 leave 网络 / 停止或删除 planet 时还原为自动获取;
   失败只记事件,不影响网络数据面;
 - `set` 校验更严:`routeViaZeroTier` 仅接受 `0|1`(其它值返回 400,退出码 2),
-  `dnsMode` 仅接受 `none|network|custom`;`routeViaZeroTier` 于下次 netconf
-  (控制器下发网络配置)时生效,false 时清空 managed routes 后再 apply,
-  已装上的路由不会立即回撤。
+  `dnsMode` 仅接受 `none|network|custom`;`routeViaZeroTier`/`routesDisabled`
+  在 set 时即时重放设备面生效,false/新增禁用条目对应的已装路由随重放立即回撤,
+  不再等下次 netconf(控制器下发网络配置);`dnsMode` 仍等下一轮 netconf 应用。
 
 ## 清单
 
