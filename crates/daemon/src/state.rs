@@ -45,6 +45,9 @@ pub struct PlanetRuntime {
     /// 选它而非"sink 直接锁 registry":stop 路径持 registry 锁时 sink 若也
     /// 等同一把锁,驱动线程会被 REST 拖住(死等风险),镜像代价最小。
     pub net_local: Arc<Mutex<HashMap<u64, NetLocal>>>,
+    /// FrameInTx 槽位(与 sink 共享同一 Arc):set 端点写完 net_local 后
+    /// 直接重放设备面,路由过滤立即生效,不等下一轮 ConfigUpdate
+    pub frame_tx: zt_core::FrameInTxSlot,
 }
 
 impl PlanetRuntime {

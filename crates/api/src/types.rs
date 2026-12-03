@@ -95,6 +95,10 @@ pub struct PlanetDetail {
 pub struct RouteLine {
     pub target: String,
     pub via: Option<String>,
+    /// 用户按条停用:true = 不装入系统路由表(总开关仍由 routeViaZeroTier
+    /// 表达)。serde default:旧 daemon 响应无此键时反序列化仍成功
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// GET /networks 的每一项

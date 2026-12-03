@@ -2,9 +2,9 @@
 //! 错误码、错误体、响应结构({"result":"ok"}、{"networks":[...]}、
 //! NetworkEntry 字段)以 planet-port-api 类型为唯一基准。
 //!
-//! 已知限制(一期接受):POST /networks/{nwid}(set)只写 net_local,
-//! 生效时机 = 下一轮控制器 ConfigUpdate(sink 侧没有主动重配通道);
-//! routeViaZeroTier 的变更同样延迟生效,README 注明。
+//! set 生效时机:routeViaZeroTier/routesDisabled 在写完 net_local 后由
+//! 端点直接重放设备面(路由差分幂等),即时生效;dnsMode/alias 仍等下一
+//! 轮控制器 ConfigUpdate(DNS/名称在 sink 侧应用)。
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use planet_port_api::types::{NetworkEntry, RouteLine};
 use serde_json::{json, Value};
 use zt_core::{NetConfig, NetStatus};
 
-use crate::registry::{NetDetached, NetLocal, RegistryEntry};
+use crate::registry::{DisabledRoute, NetDetached, NetLocal, RegistryEntry};
 use crate::runtime;
 use crate::state::{err, runtime_of, AppState, PlanetRuntime};
 use crate::world;
@@ -259,6 +259,19 @@ fn resolve_detached_nwid(entry: &RegistryEntry, input: &str) -> Result<u64, ApiE
     }
 }
 
+/// "a.b.c.d/p" → 规范化字符串(地址解析回写、前缀越界即 None)。
+/// 停用清单的入口校验与规范化:v6 压缩形态等表达差异在入口消解
+fn normalize_cidr(s: &str) -> Option<String> {
+    let (addr, prefix) = s.trim().split_once('/')?;
+    let addr: std::net::IpAddr = addr.trim().parse().ok()?;
+    let prefix: u8 = prefix.trim().parse().ok()?;
+    let max = if addr.is_ipv4() { 32 } else { 128 };
+    if prefix > max {
+        return None;
+    }
+    Some(format!("{addr}/{prefix}"))
+}
+
 /// NetLocal 默认项:managed 路由走 ZeroTier 接口,无 DNS 覆写
 fn default_net_local() -> NetLocal {
     NetLocal {
@@ -356,6 +369,7 @@ fn to_network_entry(
             .map(|r| RouteLine {
                 target: format!("{}/{}", r.target.addr, r.target.prefix),
                 via: r.via.map(|v| v.to_string()),
+                disabled: nl.route_is_disabled(r),
             })
             .collect(),
         dns_servers: cfg.dns_servers.iter().map(|s| s.to_string()).collect(),
@@ -984,6 +998,69 @@ pub async fn net_set(
         }
         nl.custom_dns = out;
     }
+    // 按条停用清单(全量替换):每条 {target:"a.b.c.d/p", via:"ip"|null}。
+    // 入口即规范化(解析回写)——registry 存稳定形态,匹配侧纯字符串比较
+    if let Some(v) = body.get("routesDisabled") {
+        let Some(arr) = v.as_array() else {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "badRequest",
+                "routesDisabled must be an array",
+                None,
+            ));
+        };
+        let mut out = Vec::new();
+        for x in arr {
+            let Some(obj) = x.as_object() else {
+                return Err(err(
+                    StatusCode::BAD_REQUEST,
+                    "badRequest",
+                    "routesDisabled entries must be objects",
+                    None,
+                ));
+            };
+            let Some(target) = obj.get("target").and_then(|t| t.as_str()) else {
+                return Err(err(
+                    StatusCode::BAD_REQUEST,
+                    "badRequest",
+                    "routesDisabled entry requires a target string",
+                    None,
+                ));
+            };
+            let Some(target) = normalize_cidr(target) else {
+                return Err(err(
+                    StatusCode::BAD_REQUEST,
+                    "badRequest",
+                    &format!("routesDisabled target \"{target}\" is not a valid cidr"),
+                    None,
+                ));
+            };
+            let via = match obj.get("via") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => match s.parse::<std::net::IpAddr>() {
+                    Ok(ip) => Some(ip.to_string()),
+                    Err(_) => {
+                        return Err(err(
+                            StatusCode::BAD_REQUEST,
+                            "badRequest",
+                            &format!("routesDisabled via \"{s}\" is not a valid ip"),
+                            None,
+                        ))
+                    }
+                },
+                Some(_) => {
+                    return Err(err(
+                        StatusCode::BAD_REQUEST,
+                        "badRequest",
+                        "routesDisabled via must be a string or null",
+                        None,
+                    ))
+                }
+            };
+            out.push(DisabledRoute { target, via });
+        }
+        nl.routes_disabled = out;
+    }
     // 别名:字符串 trim 后空串 = 清除(None);显示优先于控制器名/缓存名
     if let Some(v) = body.get("alias") {
         let Some(s) = v.as_str() else {
@@ -997,7 +1074,7 @@ pub async fn net_set(
         let s = s.trim();
         nl.alias = if s.is_empty() { None } else { Some(s.to_string()) };
     }
-    // 写持久层 + 运行时镜像;生效 = 下一轮 ConfigUpdate(见模块注释)
+    // 写持久层 + 运行时镜像;路由相关字段由下方重放即时生效(见模块注释)
     let key = format!("{nwid_u:016x}");
     {
         let mut reg = st.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1021,6 +1098,44 @@ pub async fn net_set(
         .networks()
         .into_iter()
         .find(|c| c.nwid == nwid_u);
+    // 路由面即时生效:set 改变了过滤条件,以最新 netcfg 重算生效集合并
+    // 直接重放设备面(apply 差分幂等:该装的补、该撤的删)。顺带消除
+    // routeViaZeroTier 变更「等下一轮 ConfigUpdate」的一期限制。快照/
+    // 冲突/DNS 不在此重算,由下一轮 ConfigUpdate 收敛。阻塞系统调用放
+    // 线程池;与 sink 驱动线程的 apply 由 plane Mutex 互斥
+    if cfg.is_some() && (body.get("routesDisabled").is_some() || body.get("routeViaZeroTier").is_some()) {
+        if let Some(c) = &cfg {
+            let mut eff = c.clone();
+            eff.routes = nl.effective_routes(&c.routes);
+            let plane = Arc::clone(&rt.plane);
+            let frame_tx = Arc::clone(&rt.frame_tx);
+            let reapplied = tokio::task::spawn_blocking(move || {
+                plane
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .apply(&eff, &frame_tx)
+            })
+            .await
+            .map_err(|e| format!("重放任务失败: {e}"))
+            .and_then(|r| r.map_err(|e| e.to_string()));
+            match reapplied {
+                Ok(()) => {
+                    rt.device_errors
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&nwid_u);
+                }
+                Err(e) => {
+                    eprintln!("[net] {nwid_u:016x} 设备面重放失败: {e}");
+                    rt.device_errors
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(nwid_u, e.clone());
+                    st.events.push(&pid, "netconf", &format!("network {nwid} 设备面重放失败: {e}"));
+                }
+            }
+        }
+    }
     let conflict = rt
         .conflicts
         .lock()

@@ -696,6 +696,7 @@ pub async fn start_planet(state: &AppState, id: &str) -> Result<(), String> {
         conflicts,
         device_errors,
         net_local: Arc::clone(&net_local),
+        frame_tx: Arc::clone(&frame_tx),
     });
     state.planets.lock().unwrap().insert(pid.clone(), Arc::clone(&rt));
     {
