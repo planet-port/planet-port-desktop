@@ -267,6 +267,7 @@ fn default_net_local() -> NetLocal {
         custom_dns: Vec::new(),
         cached_name: None,
         alias: None,
+        routes_disabled: Vec::new(),
     }
 }
 

@@ -8,6 +8,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use zt_core::ManagedRoute;
+
 /// daemon 级身份模式:Shared = 所有 planet 共享 config 根的全局身份
 /// (identity.public/secret,缺省);Independent = 每 planet 用各自
 /// dataDir 内的独立身份。全局开关,不按 planet 单独设置。
@@ -75,6 +77,19 @@ pub struct RegistryEntry {
     pub ifaces: Vec<String>,
 }
 
+/// 一条被用户停用的托管路由。匹配键与 RouteApplier 的差分识别键
+/// (target, via) 同构:控制器改 target/via 即视为新条目、恢复启用。
+/// 存规范化字符串(net_set 入口解析 IP/前缀后回写),registry 可读且
+/// 匹配侧纯字符串比较
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisabledRoute {
+    /// "a.b.c.d/p"(地址经 IpAddr 解析回写,前缀裸数字)
+    pub target: String,
+    /// 网关地址字符串;直连(on-link)路由为 None
+    pub via: Option<String>,
+}
+
 /// 单个网络的本地配置(route/dns 策略)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +108,29 @@ pub struct NetLocal {
     /// 维护)。随本结构迁移(断开保留)、leave 清除
     #[serde(default)]
     pub alias: Option<String>,
+    /// 按条停用的托管路由清单(全量由 set 端点维护;匹配键 target+via
+    /// 全等,见 DisabledRoute)。断网/重启保留,leave 随本结构清除
+    #[serde(default)]
+    pub routes_disabled: Vec<DisabledRoute>,
+}
+
+impl NetLocal {
+    /// 该条托管路由是否被用户单独停用(target/via 全等)
+    pub fn route_is_disabled(&self, r: &ManagedRoute) -> bool {
+        let via = r.via.map(|v| v.to_string());
+        self.routes_disabled.iter().any(|d| {
+            d.target == format!("{}/{}", r.target.addr, r.target.prefix) && d.via == via
+        })
+    }
+
+    /// 实际生效的 managed routes:总开关 off → 全清;on → 剔除停用清单
+    /// 命中项。sink 的 on_net_config 与 set 端点的即时重放共用本口径
+    pub fn effective_routes(&self, routes: &[ManagedRoute]) -> Vec<ManagedRoute> {
+        if !self.route_via_zero_tier {
+            return Vec::new();
+        }
+        routes.iter().filter(|r| !self.route_is_disabled(r)).cloned().collect()
+    }
 }
 
 /// 断开网络的记忆条目(disconnect 时自 net_local 迁入,connect/join 迁回):
