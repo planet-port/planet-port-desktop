@@ -135,14 +135,13 @@ impl NodeSink for DaemonSink {
             NetConfigOp::Up | NetConfigOp::ConfigUpdate => {
                 // netconf 到名即缓存(空名跳过;远端改名跟随)
                 self.cache_net_name(nwid, &cfg.name);
-                // routeViaZeroTier=false:仅存地址不装路由(清空 managed routes 再 apply)
-                let route_via = lock(&self.net_local)
-                    .get(&nwid)
-                    .map(|nl| nl.route_via_zero_tier)
-                    .unwrap_or(true);
+                // 路由过滤:总开关 off 全清,on 时剔除按条停用清单
+                // (见 NetLocal::effective_routes)。无 NetLocal 的网络
+                // (理论不可达,join 建条目后才可能有 netconf)不过滤
+                let nl = lock(&self.net_local).get(&nwid).cloned();
                 let mut cfg = cfg;
-                if !route_via {
-                    cfg.routes.clear();
+                if let Some(nl) = &nl {
+                    cfg.routes = nl.effective_routes(&cfg.routes);
                 }
                 let r = lock(&self.plane).apply(&cfg, &self.frame_tx);
                 // 设备层错误入查询面:核心报 OK 但设备没建起来/地址路由没挂上
@@ -530,17 +529,26 @@ pub(crate) fn rescan_conflicts(app: &AppState) {
         if rt.stopping.load(Ordering::SeqCst) {
             continue;
         }
+        // 停用清单取运行时镜像快照:被停用的托管路由不参与冲突判定,
+        // 与 sink 侧 on_net_config 的过滤后集合保持同一口径
+        // (net_cache 快照由 sink 写入的过滤后 cfg 构成,本侧不过滤
+        // 会出现"自扫不命中、重扫命中"的口径分裂)
+        let net_local = lock(&rt.net_local).clone();
         // node 锁(networks 快照)先收集完再写 conflicts:缩锁跨度,与
         // handler 侧 planets→node 的取锁方向一致,不成环
         let updates: Vec<(u64, Option<String>)> = rt
             .networks()
             .iter()
             .map(|c| {
+                let routes = net_local
+                    .get(&c.nwid)
+                    .map(|nl| nl.effective_routes(&c.routes))
+                    .unwrap_or_else(|| c.routes.clone());
                 let subnets: Vec<IpNet> = c
                     .assigned
                     .iter()
                     .cloned()
-                    .chain(c.routes.iter().map(|r| r.target.clone()))
+                    .chain(routes.iter().map(|r| r.target.clone()))
                     .collect();
                 let addrs: Vec<IpAddr> = c.assigned.iter().map(|a| a.addr).collect();
                 (
