@@ -1103,20 +1103,26 @@ pub async fn net_set(
     // routeViaZeroTier 变更「等下一轮 ConfigUpdate」的一期限制。快照/
     // 冲突/DNS 不在此重算,由下一轮 ConfigUpdate 收敛。阻塞系统调用放
     // 线程池;与 sink 驱动线程的 apply 由 plane Mutex 互斥
-    if cfg.is_some()
-        && !rt.stopping.load(std::sync::atomic::Ordering::SeqCst)
-        && (body.get("routesDisabled").is_some() || body.get("routeViaZeroTier").is_some())
-    {
-        if let Some(c) = &cfg {
+    if let Some(c) = &cfg {
+        if body.get("routesDisabled").is_some() || body.get("routeViaZeroTier").is_some() {
             let mut eff = c.clone();
             eff.routes = nl.effective_routes(&c.routes);
             let plane = Arc::clone(&rt.plane);
             let frame_tx = Arc::clone(&rt.frame_tx);
+            let stopping = Arc::clone(&rt.stopping);
             let reapplied = tokio::task::spawn_blocking(move || {
-                plane
+                // stopping 检查须在持 plane 锁之后:与 stop 的 teardown_all
+                // 同锁互斥,二者必有先后——先 apply 则 teardown 随后正常拆除;
+                // teardown 先行则 devices 已清空,此处见 stopping 必须跳过,
+                // 否则会在已停实例上重建设备面,且重建 feth 不落 registry、
+                // 不可清扫
+                let mut plane = plane
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .apply(&eff, &frame_tx)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Ok(());
+                }
+                plane.apply(&eff, &frame_tx)
             })
             .await
             .map_err(|e| format!("重放任务失败: {e}"))
