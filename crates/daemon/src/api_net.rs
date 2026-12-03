@@ -1103,7 +1103,10 @@ pub async fn net_set(
     // routeViaZeroTier 变更「等下一轮 ConfigUpdate」的一期限制。快照/
     // 冲突/DNS 不在此重算,由下一轮 ConfigUpdate 收敛。阻塞系统调用放
     // 线程池;与 sink 驱动线程的 apply 由 plane Mutex 互斥
-    if cfg.is_some() && (body.get("routesDisabled").is_some() || body.get("routeViaZeroTier").is_some()) {
+    if cfg.is_some()
+        && !rt.stopping.load(std::sync::atomic::Ordering::SeqCst)
+        && (body.get("routesDisabled").is_some() || body.get("routeViaZeroTier").is_some())
+    {
         if let Some(c) = &cfg {
             let mut eff = c.clone();
             eff.routes = nl.effective_routes(&c.routes);
