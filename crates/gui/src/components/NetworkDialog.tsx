@@ -211,6 +211,8 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
           ) : (
             row.managedRoutes.map((r, i) => {
               const off = disabledRoutes.has(routeKey(r));
+              // 首条 = 网络自身网段:停用它即切断网络本段,不提供开关
+              const essential = i === 0;
               return (
               <div className="kv" key={`${r.target}/${r.via ?? ''}/${i}`}>
                 <span>{t('networks.routeLabel', { index: i + 1 })}</span>
@@ -223,12 +225,14 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
                   >
                     {expandedRoutes.has(i) && r.via ? `via ${r.via}` : r.target}
                   </button>
-                  <Switch
-                    checked={!off}
-                    onCheckedChange={(next: boolean) => toggleRouteEnabled(i, next)}
-                    disabled={disconnected}
-                    aria-label={t('networks.routeDisableHint', { target: r.target })}
-                  />
+                  {!essential && (
+                    <Switch
+                      checked={!off}
+                      onCheckedChange={(next: boolean) => toggleRouteEnabled(i, next)}
+                      disabled={disconnected}
+                      aria-label={t('networks.routeDisableHint', { target: r.target })}
+                    />
+                  )}
                 </span>
               </div>
               );
