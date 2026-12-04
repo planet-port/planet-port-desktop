@@ -385,12 +385,26 @@ jobs:
         run: |
           # cli 正式版套装取最新稳定 daemon；本次为 prerelease 时放宽到最新(含 beta)
           if gh release view "${GITHUB_REF_NAME}" --json isPrerelease --jq .isPrerelease | grep -q true; then
-            SEL='.[0]'
+            SEL='.[0]'; ALLOW=true
           else
-            SEL='([.[] | select(.prerelease == false)][0])'
+            SEL='([.[] | select(.prerelease == false)][0])'; ALLOW=false
           fi
-          TAG=$(gh api 'repos/${{ github.repository }}/releases?per_page=50' \
-            --jq "[.[] | select(.tag_name | startswith(\"planet-portd/\"))] | ${SEL} | .tag_name // empty")
+          # 并发发版顺序保障(与 build-gui-portable.sh await_latest_release 同源):
+          # daemon 与 cli 同批推 tag 时,git 侧最新 daemon tag 比 Release 新即有
+          # 发版在途,轮询等 Release 落地再注套装(上限 30 分钟,超时红构建,
+          # 不静默注上一版 daemon)
+          REFS="$(gh api "repos/${{ github.repository }}/git/matching-refs/tags/planet-portd/v" --paginate --jq '.[].ref')"
+          [ "$ALLOW" = true ] || REFS="$(printf '%s\n' "$REFS" | grep -v -- '-beta\.' || true)"
+          GIT_TAG="$(printf '%s\n' "$REFS" | sed 's|^refs/tags/||' | sort -V | tail -1)"
+          DEADLINE=$(( $(date +%s) + 1800 ))
+          while :; do
+            TAG=$(gh api 'repos/${{ github.repository }}/releases?per_page=50' \
+              --jq "[.[] | select(.tag_name | startswith(\"planet-portd/\"))] | ${SEL} | .tag_name // empty")
+            if [ -z "$GIT_TAG" ] || [ "$GIT_TAG" = "$TAG" ]; then break; fi
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "等待 ${GIT_TAG} Release 发布超时(30 分钟)" >&2; exit 1; fi
+            echo "… ${GIT_TAG} 已推 tag 未发布,等待 Release 落地"
+            sleep 60
+          done
           [ -n "$TAG" ] || { echo "未找到 planet-portd release，先发 daemon"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: Assemble suite archives
