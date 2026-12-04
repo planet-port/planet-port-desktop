@@ -335,7 +335,18 @@ jobs:
           # nullglob 下零资产即无文件参数的 create，属合法调用
           shopt -s nullglob
           files=(artifacts/*)
-          gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/final-notes.txt" "${files[@]}"
+          # 手工补丁（同属人工复查项）：建版幂等——整体重跑时 Release 已
+          # 存在,create 会 422 挂 host 并连带 skip 全部 gui job(v0.8.0 修
+          # 包重跑即此,被迫删 Release 重建)。已存在改走 edit 刷新标题/
+          # 正文 + upload --clobber 补传,重跑语义 = 刷新而非报错
+          if gh release view "${{ needs.plan.outputs.tag }}" >/dev/null 2>&1; then
+            gh release edit "${{ needs.plan.outputs.tag }}" --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/final-notes.txt" $PRERELEASE_FLAG
+            if [ "${#files[@]}" -gt 0 ]; then
+              gh release upload "${{ needs.plan.outputs.tag }}" "${files[@]}" --clobber
+            fi
+          else
+            gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/final-notes.txt" "${files[@]}"
+          fi
 
   announce:
     needs:
