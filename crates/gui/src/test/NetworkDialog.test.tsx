@@ -109,14 +109,14 @@ describe('NetworkDialog 网络详情', () => {
   it('routeVia 锁定:开关禁用且显示锁定文案', async () => {
     renderDialog({ routeViaLocked: true });
     expect(await screen.findByText(/多网络同时连接时不可用/)).toBeInTheDocument();
-    expect(screen.getByRole('switch')).toBeDisabled();
+    expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toBeDisabled();
   });
 
   it('routeVia 未锁定:开关可用且已开启,文案为通用说明', async () => {
     renderDialog();
     expect(await screen.findByText(/开启后此网络的默认路由经 ZeroTier 隧道转发/)).toBeInTheDocument();
-    expect(screen.getByRole('switch')).toBeEnabled();
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toBeEnabled();
+    expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('删除网络:确认后 remove_network', async () => {

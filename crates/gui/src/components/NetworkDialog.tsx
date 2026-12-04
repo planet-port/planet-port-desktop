@@ -25,6 +25,12 @@ const linkCls =
 const dangerRowCls =
   '-mx-2 cursor-pointer rounded-[6px] border-none bg-transparent px-2 py-1.5 text-center text-[13px] text-[var(--danger)] transition-colors duration-[120ms] ease-[ease] focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-[color:color-mix(in_srgb,var(--danger)_10%,transparent)] disabled:cursor-default disabled:text-[var(--off)]';
 
+/// 停用清单匹配键:target/via 全等即同一条(daemon DisabledRoute 同口径,
+/// 列表内同键重复行共享停用态)
+function routeKey(r: { target: string; via: string | null }): string {
+  return `${r.target}/${r.via ?? ''}`;
+}
+
 /// daemon mac 若为 12 位裸十六进制则补冒号小写(aa:bb:cc:dd:ee:ff),已带分隔原样
 function formatMac(mac: string): string {
   return /^[0-9a-fA-F]{12}$/.test(mac) ? (mac.match(/.{2}/g) ?? []).join(':').toLowerCase() : mac;
@@ -50,6 +56,12 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
   /// 已应用的 customDns(逗号连接串):custom 槽失焦时对比,有差异才发请求
   const [savedServers, setSavedServers] = useState(() => row.customDns.join(','));
   const [expandedRoutes, setExpandedRoutes] = useState<Set<number>>(new Set());
+  /// 已停用路由键(target/via 全等,与 daemon 匹配口径一致):row 是打开时
+  /// 快照,refetch 不更新 prop,停用态若无本地乐观翻转则开关视觉永不变;
+  /// 全量替换的基准也须取本地态,否则连点第二条会把已停用的第一条覆盖回启用
+  const [disabledRoutes, setDisabledRoutes] = useState<Set<string>>(
+    () => new Set(row.managedRoutes.filter(r => r.disabled).map(routeKey)),
+  );
   const [showQR, setShowQR] = useState(false);
   /// 断开态:daemon 对断开区网络 set 报 404,编辑控件整体禁用,
   /// footer 提示恢复后可编辑(动态字段缺失靠占位行数据天然为 '—'/空)
@@ -84,18 +96,26 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
       return next;
     });
   };
-  /// 每条路由启停(即时生效):routesDisabled 全量替换——以列表当前态为
-  /// 基准翻转目标行,失败靠 invalidate 重取兜底(与 dnsMode 即时通道同级)
+  /// 每条路由启停(即时生效):routesDisabled 全量替换——以本地停用态为
+  /// 基准翻转目标行,乐观翻转 + 失败回滚(与 routeVia 即时通道同级)
   const toggleRouteEnabled = (i: number, next: boolean) => {
     if (disconnected) return;
     const r = row.managedRoutes[i];
     const entry = { target: r.target, via: r.via };
     const rest = row.managedRoutes
-      .filter((x, j) => j !== i && x.disabled)
+      .filter((x, j) => j !== i && disabledRoutes.has(routeKey(x)))
       .map(x => ({ target: x.target, via: x.via }));
-    apply.mutate({
-      routesDisabled: next ? rest : [...rest, entry],
+    const prev = disabledRoutes;
+    setDisabledRoutes(cur => {
+      const n = new Set(cur);
+      if (next) n.delete(routeKey(entry));
+      else n.add(routeKey(entry));
+      return n;
     });
+    apply.mutate(
+      { routesDisabled: next ? rest : [...rest, entry] },
+      { onError: () => setDisabledRoutes(prev) },
+    );
   };
   const setMode = (m: string) => {
     if (disconnected || m === dnsMode) return;
@@ -189,12 +209,14 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
           {row.managedRoutes.length === 0 ? (
             <div className="kv"><span>{t('networks.routeLabel', { index: 1 })}</span><span className="mono">-</span></div>
           ) : (
-            row.managedRoutes.map((r, i) => (
+            row.managedRoutes.map((r, i) => {
+              const off = disabledRoutes.has(routeKey(r));
+              return (
               <div className="kv" key={`${r.target}/${r.via ?? ''}/${i}`}>
                 <span>{t('networks.routeLabel', { index: i + 1 })}</span>
                 <span className="kv-val">
                   <button
-                    className={`${linkCls} mono ${r.via && !r.disabled ? 'text-foreground' : 'text-[var(--muted)]'}`}
+                    className={`${linkCls} mono ${r.via && !off ? 'text-foreground' : 'text-[var(--muted)]'}`}
                     disabled={!r.via}
                     title={r.via ? t('networks.routeToggleHint') : t('networks.directRoute')}
                     onClick={() => toggleRoute(i, r.via)}
@@ -202,14 +224,15 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
                     {expandedRoutes.has(i) && r.via ? `via ${r.via}` : r.target}
                   </button>
                   <Switch
-                    checked={!r.disabled}
+                    checked={!off}
                     onCheckedChange={(next: boolean) => toggleRouteEnabled(i, next)}
                     disabled={disconnected}
                     aria-label={t('networks.routeDisableHint', { target: r.target })}
                   />
                 </span>
               </div>
-            ))
+              );
+            })
           )}
         </section>
         <h4 className="group-title">DNS</h4>
@@ -243,7 +266,12 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
         <section className="detail-section">
           <div className="kv">
             <span>{t('join.routeVia')}</span>
-            <Switch checked={routeVia} onCheckedChange={toggleRouteVia} disabled={row.routeViaLocked || disconnected} />
+            <Switch
+              checked={routeVia}
+              onCheckedChange={toggleRouteVia}
+              disabled={row.routeViaLocked || disconnected}
+              aria-label={t('join.routeVia')}
+            />
           </div>
           <p className="section-foot">
             {disconnected ? t('networks.disconnectedHint') : (row.routeViaLocked ? t('networks.routeViaLocked') : t('join.routeViaFooter'))}
