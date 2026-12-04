@@ -2,6 +2,16 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 daemon 侧用户可感知变更。
 
+## 未发布
+### 破坏性变更
+
+- **daemon：**每网络设置对齐官方四设置,routeViaZeroTier 迁移为 allowDefault(serde alias 无损兼容旧键)
+- **daemon：**allowDefault off 语义由托管路由全清改为仅默认路由(0.0.0.0/0、::/0)不生效,其余托管路由照常
+### 新增
+
+- **daemon：**新增 allowManaged(默认 true)与 allowGlobal(默认 false)设置,托管路由四级过滤
+- **daemon：**路由逐条停用匹配改为网段归一化口径,新增本段网段标记透出
+
 ## planet-portd/v0.8.0（2026-12-04）
 ### 修复
 
