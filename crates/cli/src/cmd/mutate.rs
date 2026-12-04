@@ -100,14 +100,17 @@ fn resolve_local_planet(client: &Client, nwid: &str) -> Result<Option<String>, C
     }
 }
 
-/// zerotier-cli 老用户的 key 肌肉记忆 → 本项目等价 key(报错时提示映射)
+/// 本项目旧 key → 现行等价 key(报错时提示反向映射)。zerotier-cli 的
+/// allowDefault/allowManaged 已是本项目原生 key,不再映射
 fn legacy_key_hint(k: &str) -> Option<&'static str> {
     match k {
-        "allowDefault" | "allowManaged" => Some("routeViaZeroTier"),
+        "routeViaZeroTier" => Some("allowDefault"),
         "allowDNS" => Some("dnsMode"),
         _ => None,
     }
 }
+
+const VALID_KEYS: &str = "allowManaged, allowGlobal, allowDefault, routesDisabled, dnsMode, customDns, alias";
 
 pub fn set(
     client: &Client,
@@ -118,7 +121,7 @@ pub fn set(
 ) -> Result<(), CliError> {
     if values.is_empty() {
         return Err(CliError::Usage(
-            "set requires at least one key=value (routeViaZeroTier, dnsMode, customDns, alias)".into(),
+            "set requires at least one key=value (allowManaged, allowGlobal, allowDefault, dnsMode, customDns, alias)".into(),
         ));
     }
     let mut body = serde_json::Map::new();
@@ -127,13 +130,26 @@ pub fn set(
             .split_once('=')
             .ok_or_else(|| CliError::Usage(format!("expected key=value, got \"{v}\"")))?;
         match k {
-            "routeViaZeroTier" => {
+            // 官方三设置(0|1);routeViaZeroTier 为 allowDefault 的兼容别名,
+            // 请求体统一发新键
+            "allowDefault" | "allowManaged" | "allowGlobal" | "routeViaZeroTier" => {
                 if !matches!(val, "0" | "1") {
                     return Err(CliError::Usage(format!(
-                        "routeViaZeroTier must be 0|1, got \"{val}\""
+                        "{k} must be 0|1, got \"{val}\""
                     )));
                 }
-                body.insert(k.into(), json!(val == "1"));
+                let key = if k == "routeViaZeroTier" { "allowDefault" } else { k };
+                body.insert(key.into(), json!(val == "1"));
+            }
+            // 按条停用清单,全量替换:值为 JSON 数组 [{"target":"a.b.c.d/p","via":"ip"|null},...]
+            "routesDisabled" => {
+                let parsed: Result<Vec<serde_json::Value>, _> = serde_json::from_str(val);
+                let Ok(list) = parsed else {
+                    return Err(CliError::Usage(format!(
+                        "routesDisabled must be a JSON array of {{target, via}}, got \"{val}\""
+                    )));
+                };
+                body.insert(k.into(), json!(list));
             }
             "dnsMode" => {
                 if !matches!(val, "none" | "network" | "custom") {
@@ -154,10 +170,10 @@ pub fn set(
             _ => {
                 return Err(match legacy_key_hint(k) {
                     Some(h) => CliError::Usage(format!(
-                        "unknown key \"{k}\"; ZeroTier's {k} ≈ \"{h}\" here; valid: routeViaZeroTier, dnsMode, customDns, alias"
+                        "unknown key \"{k}\"; ZeroTier's {k} ≈ \"{h}\" here; valid: {VALID_KEYS}"
                     )),
                     None => CliError::Usage(format!(
-                        "unknown key \"{k}\"; valid: routeViaZeroTier, dnsMode, customDns, alias"
+                        "unknown key \"{k}\"; valid: {VALID_KEYS}"
                     )),
                 });
             }
@@ -260,7 +276,7 @@ pub fn get(
     planet: &Option<String>,
     json: bool,
 ) -> Result<(), CliError> {
-    const VALID: &str = "nwid, name, status, conflict, type, mac, mtu, assignedAddrs, managedRoutes, dnsServers, routeViaZeroTier, routeViaLocked, dnsMode, customDns";
+    const VALID: &str = "nwid, name, status, conflict, type, mac, mtu, assignedAddrs, managedRoutes, dnsServers, allowManaged, allowGlobal, allowDefault, allowDefaultLocked, dnsMode, customDns";
     let pid = resolve_single(client, planet)?;
     let n = find_network(client, nwid, &pid)?;
     let v = serde_json::to_value(&n).map_err(|e| CliError::Io(e.to_string()))?;

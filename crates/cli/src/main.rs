@@ -92,7 +92,7 @@ enum Command {
     Listnetworks,
     /// List peers grouped by planet
     Listpeers,
-    /// Show one joined network's full detail (IP / routes / DNS / routeViaZeroTier)
+    /// Show one joined network's full detail (IP / routes / DNS / allowManaged/allowGlobal/allowDefault)
     #[command(name = "networkinfo")]
     Networkinfo { nwid: String },
     /// Connect a network (restores previous local config if it was disconnected)
@@ -103,7 +103,7 @@ enum Command {
     Remove { nwid: String },
     /// Share a network: QR code in terminal + copy network id to clipboard
     Share { nwid: String },
-    /// Set client-side config: routeViaZeroTier / dnsMode / customDns / alias
+    /// Set client-side config: allowManaged / allowGlobal / allowDefault / dnsMode / customDns / alias
     Set { nwid: String, values: Vec<String> },
     /// Set or clear a network's display alias (overrides controller name; omit <name> to clear)
     Alias { nwid: String, name: Option<String> },

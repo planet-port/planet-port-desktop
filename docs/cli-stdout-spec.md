@@ -144,15 +144,15 @@ planet: 149604618 (official) [未连接]
 ```
 planet gozi25 (world 3530253632) status=running port=9994
 networks:
-  5cf54f181554090f OK assigned=[10.121.16.1/24] routeViaZeroTier=true
-  1234567890abcdef REQUESTING_CONFIGURATION assigned=[] routeViaZeroTier=true
+  5cf54f181554090f OK assigned=[10.121.16.1/24] allowDefault=true
+  1234567890abcdef REQUESTING_CONFIGURATION assigned=[] allowDefault=true
 peers:
   264cab0ce3 LEAF latency=- path=relay
   5cf54f1815 PLANET latency=59ms path=udp/124.222.91.224:9993
   618857da15 LEAF latency=37ms path=udp/122.193.195.143:10003
 net_local:
-  1234567890abcdef routeViaZeroTier=true dnsMode=none customDns=[]
-  5cf54f181554090f routeViaZeroTier=true dnsMode=none customDns=[]
+  1234567890abcdef allowDefault=true dnsMode=none customDns=[]
+  5cf54f181554090f allowDefault=true dnsMode=none customDns=[]
 events (last 10):
   1793340930652 netconf 网络 5cf54f181554090f status=OK rev=6 assigned=[10.121.16.1/24]
   ...
@@ -280,7 +280,7 @@ none
 ```
 
 `-j`:该值的 JSON 字面量(如 `"none"`)。未知 key 退出码 2 并提示合法 key
-(ZeroTier 旧 key `allowDefault` 等附等价映射提示)。
+(本项目旧 key `routeViaZeroTier`/ZeroTier 旧 key `allowDNS` 附等价映射提示)。
 
 ### networkinfo — 单网络详情视图 ❇
 
@@ -296,7 +296,9 @@ mtu       2800
 assigned  10.121.16.1/24
 routes    10.121.16.0/24
 dns       mode=none servers=[] custom=[]
-routeVia  true
+allowManaged true
+allowGlobal false
+allowDefault true
 ```
 
 `-j`(完整 NetworkEntry)。原 `network show` 子命令改为顶层 `networkinfo <nwid>`。
@@ -625,7 +627,8 @@ stderr 警告(`警告:<路径> 删除失败: <原因>` / `警告:数据目录 <�
 |---|---|---|
 | 登记 ≥2 未指定行星 | `error: 登记了多个 planet,请用 --planet 指定目标:` + 候选 `gozi25 (3530253632, running)` / `official (149604618, stopped)` | 2 |
 | 非法 nwid | `error 400: invalid network id "xyz" (expect 3-16 hex digits)` | 1 |
-| 未知 set key | `error: unknown key "allowDefault"; ZeroTier's allowDefault ≈ "routeViaZeroTier" here; valid: ...` | 2 |
+| 未知 set key | `error: unknown key "bogus"; valid: allowManaged, allowGlobal, allowDefault, routesDisabled, dnsMode, customDns, alias` | 2 |
+| 旧 set key 映射提示 | `error: unknown key "routeViaZeroTier" ...` 不出现——routeViaZeroTier 已是合法别名;`allowDNS` 报 `error: unknown key "allowDNS"; ZeroTier's allowDNS ≈ "dnsMode" here; valid: ...` | 2 |
 | daemon 不在线 | `planet-portd is not running (try: planet-port service start)` | 3 |
 | remove 确认拒绝 | `已取消` | 130 |
 | `-j` 无 `--yes` 执行 remove / install ◇ | `error: --json requires --yes for remove (confirmation prompt would corrupt stdout)` / `error: --json requires --yes for install when version differs (<old> -> <new>)` | 2 |

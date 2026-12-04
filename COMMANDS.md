@@ -92,12 +92,12 @@ remove / share 遵循同款。
 
 | 命令 | 说明 |
 |---|---|
-| `networkinfo <nwid>` | 单网络详情视图:planet 落点、状态、MAC、设备名、mtu、assigned IP、managed routes、DNS 三件套、routeViaZeroTier 一屏可见;`<nwid>` 同样接受网络名;行星未运行时不拒绝,展示 registry 登记配置的 STOPPED 占位详情并 stderr 反馈动态字段缺失原因;网络已断开时展示断开前登记配置(DISCONNECTED 占位详情)并 stderr 提示可用 `join` 恢复;`-j` 输出完整 NetworkEntry |
-| `join <nwid>` | 连接网络;**幂等**:对已加入网络重复 join 静默成功(`{"result":"ok","idempotent":true}`),批量脚本可重入;命中断开区(已 leave 的网络)时自动恢复**断开前的本地配置**(routeViaZeroTier / DNS 三件套原样),不报错;planet 未运行时按派生规则自动拉起;名字定位走**断开区快照**(planet stopped 态下断开的网络快照仍在断开区,join 不受影响) |
+| `networkinfo <nwid>` | 单网络详情视图:planet 落点、状态、MAC、设备名、mtu、assigned IP、managed routes、DNS 三件套、allowManaged/allowGlobal/allowDefault 三设置一屏可见;`<nwid>` 同样接受网络名;行星未运行时不拒绝,展示 registry 登记配置的 STOPPED 占位详情并 stderr 反馈动态字段缺失原因;网络已断开时展示断开前登记配置(DISCONNECTED 占位详情)并 stderr 提示可用 `join` 恢复;`-j` 输出完整 NetworkEntry |
+| `join <nwid>` | 连接网络;**幂等**:对已加入网络重复 join 静默成功(`{"result":"ok","idempotent":true}`),批量脚本可重入;命中断开区(已 leave 的网络)时自动恢复**断开前的本地配置**(allowManaged/allowGlobal/allowDefault / DNS 三件套原样),不报错;planet 未运行时按派生规则自动拉起;名字定位走**断开区快照**(planet stopped 态下断开的网络快照仍在断开区,join 不受影响) |
 | `leave <nwid>` | 断开网络:脱离(设备面拆除 + DNS 还原)并把 id / 本地配置 / 名字快照迁入断开区;该 planet 的 net_local 因此清空时按派生规则 idle 停机;**幂等**:重复 leave 静默成功;planet 本身被禁用时报 `409 planetDisabled` |
 | `remove <nwid>` | 彻底删除:在网先脱离,清除全部本地记录(net_local 与断开记忆 net_detached),列表不再显示;重新 join 按控制器默认配置重来;**幂等**:无记录时 remove 静默成功;跨行星唯一定位同 `leave` |
-| `set <nwid> <k>=<v>...` | 客户端本地配置:`routeViaZeroTier=0\|1`(非 0/1 退出码 2)、`dnsMode=none\|network\|custom`、`customDns=<逗号分隔>`;未知 key 或不带任何 k=v 退出码 2;zerotier-cli 旧 key(`allowDefault`/`allowManaged`/`allowDNS`)报错时提示等价 key 映射;对断开的网络报 404(一期不做「断开期间预改配置」,先 join 再改) |
-| `get <nwid> <key>` | 读单个网络配置值(脚本友好):key 取 NetworkEntry 的 camelCase 字段——`nwid`/`name`/`status`/`conflict`/`type`/`mac`/`mtu`/`assignedAddrs`/`managedRoutes`/`dnsServers`/`routeViaZeroTier`/`routeViaLocked`/`dnsMode`/`customDns`;字符串裸输出,数组/对象紧凑 JSON;未知 key 退出码 2(同样带旧 key 映射提示) |
+| `set <nwid> <k>=<v>...` | 客户端本地配置(官方四设置之三 + DNS):`allowManaged=0\|1`(off 后地址与路由全不进数据面)、`allowGlobal=0\|1`(off 后剔除公网 IP 空间的地址与路由)、`allowDefault=0\|1`(**off 仅默认路由不经过 ZeroTier,其余托管路由照常**;与旧版「off 托管路由全清」不同,属对齐官方语义的破坏性变更)、`routesDisabled=<JSON 数组>`(全量替换)、`dnsMode=none\|network\|custom`、`customDns=<逗号分隔>`;布尔键非 0/1 退出码 2;旧键 `routeViaZeroTier` 作为 allowDefault 的兼容别名仍接受(请求统一发新键);未知 key 或不带任何 k=v 退出码 2;zerotier-cli 旧 key `allowDNS` 报错时提示等价 key 映射;对断开的网络报 404(一期不做「断开期间预改配置」,先 join 再改) |
+| `get <nwid> <key>` | 读单个网络配置值(脚本友好):key 取 NetworkEntry 的 camelCase 字段——`nwid`/`name`/`status`/`conflict`/`type`/`mac`/`mtu`/`assignedAddrs`/`managedRoutes`/`dnsServers`/`allowManaged`/`allowGlobal`/`allowDefault`/`allowDefaultLocked`/`dnsMode`/`customDns`;字符串裸输出,数组/对象紧凑 JSON;未知 key 退出码 2(同样带旧 key 映射提示) |
 | `share <nwid>` | 分享网络:终端输出二维码 + 网络名 + 网络 ID,并把网络 ID 复制到系统剪贴板(无显示服务器等不支持环境降级提示手动复制,不报错中断);二维码内容为网络 ID 16 位 hex **纯文本**(与 App 内扫码填 ID 互逆,非 URL),纠错级别 M,对齐 iOS 版规范;任何网络状态(ACTIVE / STOPPED / DISCONNECTED)可用,名称用快照或 nwid;`-j` 输出完整 NetworkEntry(二维码/剪贴板属展示层) |
 
 ---
@@ -226,10 +226,11 @@ Windows 上 `install` 同样可用:把同目录三件套(planet-port.exe / plane
 - 定位类 409(`planetAmbiguous`/`noPlanetRunning`)在人话层改写为 `--planet` 指引 + 候选列表(跟随 CLI 语言);其余 API 错误原样透传 `error <code>: <message>`。
 - 常规请求全局 10s 超时,超时以错误退出(不误报 daemon 未在线);`events --follow`
   的轮询请求无超时,长挂不受影响。
-- `set` 的 `routeViaZeroTier` 在下一次网络配置更新(控制器下发 netconf)时生效:
-  false 时清空 managed routes 后再 apply,已装上的路由不会立即回撤。
-- `set` 的校验:`routeViaZeroTier` 仅接受 `0|1`(其它值返回 400,退出码 2),
-  `dnsMode` 仅接受 `none|network|custom`。
+- `set` 的 `allowDefault`/`allowManaged`/`allowGlobal`/`routesDisabled` 在写完
+  net_local 后由 daemon 即时重放设备面(路由差分幂等,该撤的立即回撤);
+  旧键 `routeViaZeroTier` 等价 `allowDefault`。
+- `set` 的校验:布尔键(`allowManaged`/`allowGlobal`/`allowDefault`)仅接受
+  `0|1`(其它值返回 400,退出码 2),`dnsMode` 仅接受 `none|network|custom`。
 - `dnsMode`/`customDns` 算出的 servers 非空时(仅真实 daemon)经 `networksetup`
   写入主网络服务;servers 为空(不再托管)或 leave 网络 / 停止或删除 planet 时
   还原为自动获取;失败只记事件,不影响网络数据面。

@@ -322,7 +322,7 @@ pub fn listmoons(client: &Client, filter: &Option<Vec<String>>, json: bool) -> R
 
 // ---- networkinfo:单网络详情视图 ----
 
-/// 单网络详情(IP / 路由 / DNS / routeViaZeroTier);planet 定位与 join/leave
+/// 单网络详情(IP / 路由 / DNS / 官方三设置);planet 定位与 join/leave
 /// 同链(--planet 显式 > 环境变量 > daemon 自动选/报歧义)。行星未运行时
 /// 不拒绝:展示 STOPPED 占位详情(仅 registry 登记配置)并 stderr 反馈
 /// 动态字段缺失的原因
@@ -373,7 +373,9 @@ pub fn networkinfo(
         n.dns_servers.join(", "),
         n.custom_dns.join(", "),
     );
-    println!("routeVia  {}", n.allow_default);
+    println!("allowManaged {}", n.allow_managed);
+    println!("allowGlobal {}", n.allow_global);
+    println!("allowDefault {}", n.allow_default);
     if let Some(c) = &n.conflict {
         println!("conflict  {c}");
     }

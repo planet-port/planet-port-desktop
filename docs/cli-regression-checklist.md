@@ -11,10 +11,16 @@
   servers 非空时,netconf 应用阶段会用 `networksetup` 把 DNS 写进主网络服务,
   servers 为空(不再托管)或 leave 网络 / 停止或删除 planet 时还原为自动获取;
   失败只记事件,不影响网络数据面;
-- `set` 校验更严:`routeViaZeroTier` 仅接受 `0|1`(其它值返回 400,退出码 2),
-  `dnsMode` 仅接受 `none|network|custom`;`routeViaZeroTier`/`routesDisabled`
-  在 set 时即时重放设备面生效,false/新增禁用条目对应的已装路由随重放立即回撤,
-  不再等下次 netconf(控制器下发网络配置);`dnsMode` 仍等下一轮 netconf 应用。
+- `set` 校验更严:布尔键 `allowManaged`/`allowGlobal`/`allowDefault` 仅接受
+  `0|1`(其它值返回 400,退出码 2),`dnsMode` 仅接受 `none|network|custom`;
+  `allowDefault`(含兼容别名 `routeViaZeroTier`)/`allowManaged`/`allowGlobal`/
+  `routesDisabled` 在 set 时即时重放设备面生效,off/新增禁用条目对应的已装
+  路由与公网地址随重放立即回撤,不再等下次 netconf(控制器下发网络配置);
+  `dnsMode` 仍等下一轮 netconf 应用。
+- **BREAKING(2026-12-04 对齐官方语义)**:`allowDefault=0` 的行为从
+  「托管路由全清」变为「仅默认路由不生效,其余托管路由照常」;新增
+  `allowManaged`(off 后地址与路由全不进数据面)与 `allowGlobal`(off 后
+  剔除公网 IP 空间的地址与路由,口径与 ZT 核心 InetAddress 一致)。
 
 ## 清单
 
@@ -27,7 +33,10 @@
 | `listpeers` / `listmoons` | 分组表 / moon 表 | 按 planet 分组;moons 表含 SEED/SOURCE/CACHED 列 | 通过 |
 | `join`(不带 planet) | exit=2,候选列表 | `error 409: multiple running planets` + official/company 候选,exit=2 | 通过 |
 | `join --planet company` | 200 join OK | 首次 join 新 nwid 为 `200 join OK`;重复 join 幂等成功(`{"result":"ok","idempotent":true}`) | 通过(daemon 侧需新版二进制重启后回归) |
-| `set ... routeViaZeroTier=1 dnsMode=custom customDns=...` | 200 set OK;`-j` 复查生效 | `200 set OK`;复查 `routeViaZeroTier:true`、`dnsMode:"custom"` | 通过 |
+| `set ... allowDefault=1 dnsMode=custom customDns=...` | 200 set OK;`-j` 复查生效 | `200 set OK`;复查 `allowDefault:true`、`dnsMode:"custom"` | 通过 |
+| `set ... routeViaZeroTier=0`(兼容别名) | 等价 `allowDefault=0` | 复查 `allowDefault:false` | 待回归(2026-12-04 改键) |
+| `set ... allowDefault=0` | 仅默认路由不生效,非默认托管路由仍在 | `networkinfo` routes 列仍列非默认路由,设备面 `route print` 默认路由不经 ZeroTier | 待回归(2026-12-04 新增) |
+| `set ... allowManaged=0` | 地址与路由全不进数据面 | `networkinfo` assigned/routes 列仍显示登记值,设备面无 feth 地址与路由 | 待回归(2026-12-04 新增) |
 | `set ... alias=别名` | 200 set OK;listnetworks NAME 列显示别名 | 别名即时生效(优先控制器名);`alias=` 空值清除后回落控制器名/缓存名 | 待回归(2026-11-24 新增) |
 | `alias <nwid> 新名` / `alias <nwid>`(清除) | 200 alias OK / 清除回落 | 设/清与 `set alias=` 同通道;按显示名定位亦可用 | 待回归(2026-11-24 新增) |
 | `set ... bogus=1` | exit=2 | `error: unknown key "bogus"; valid: ...`,exit=2 | 通过 |
@@ -53,7 +62,7 @@
 | `service status` | 退出码 | 在线 0 / token 失败 1 / 不在线 3;尊重 `PLANET_PORT_URL` | 通过 |
 | `service logs` | tail 日志 | `--lines`/`--follow` 可用,缺文件 exit=1 | 通过 |
 | `get <nwid> <key>` | 单值读取 | 字符串裸输出;旧 key(allowDNS 等)提示映射 | 通过 |
-| `network show <nwid>` | 详情视图 | planet/status/IP/routes/DNS/routeVia 一屏 | 通过 |
+| `network show <nwid>` | 详情视图 | planet/status/IP/routes/DNS/allowManaged/allowGlobal/allowDefault 一屏 | 通过 |
 | `list -j` | 分组结构 | `planets[]` 各带 `networks[]`;listnetworks -j 保持平铺 | 通过 |
 | `info` STATUS | 三态对齐 list | 已连接/连接中/未连接(与 list 同口径) | 通过 |
 | `planet remove` 确认拒绝 | exit=130 | `已取消` + 130 | 通过 |
@@ -88,8 +97,8 @@
 
 ## 网络连接断开(2026-11-27 语义合并:join=连接,leave=断开,remove=彻底删除)
 
-- [ ] join 加入网络 → set 自定义配置(routeViaZeroTier/dnsMode)→ leave → listnetworks 出 DISCONNECTED 行(name 用快照,动态字段 —)
-- [ ] join 再次加入 → 配置恢复(routeViaZeroTier/dnsMode 不变,不报错)
+- [ ] join 加入网络 → set 自定义配置(allowManaged/allowGlobal/allowDefault/dnsMode)→ leave → listnetworks 出 DISCONNECTED 行(name 用快照,动态字段 —)
+- [ ] join 再次加入 → 配置恢复(allowManaged/allowGlobal/allowDefault/dnsMode 不变,不报错)
 - [ ] leave 后 net_local 清空 → planet idle 停机;join 自动拉起并 re-join
 - [ ] 重复 leave 幂等成功;未登记网络 leave 404;planet disabled 下 leave 报 409 planetDisabled;remove 仅在在网/本地有记录时报 409(仅断开区记录或未登记 nwid 时直接成功),按名字未命中 404
 - [ ] remove 在网网络 → 先脱离再删记录;listnetworks 不再显示;重新 join 按控制器默认配置
