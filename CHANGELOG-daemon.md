@@ -2,6 +2,17 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 daemon 侧用户可感知变更。
 
+## planet-portd/v0.8.0（2026-12-04）
+### 修复
+
+- **daemon：**net_set 设备面重放补 stopping 防护
+- **daemon：**设备面重放的 stopping 防护移入持锁闭包
+### 新增
+
+- **daemon：**NetLocal 增加托管路由按条停用清单
+- **daemon：**netconf 与冲突重扫应用按条停用的托管路由
+- **daemon：**set 端点支持 routesDisabled 并即时重放路由面
+
 ## planet-portd/v0.7.0（2026-11-30）
 ### 修复
 
