@@ -132,7 +132,9 @@ pub struct NetworkEntry {
     pub allow_managed: bool,
     #[serde(default)]
     pub allow_global: bool,
-    #[serde(default)]
+    /// alias 兼容旧 daemon 响应的 routeViaZeroTier:缺 alias 时新 CLI/GUI
+    /// 读旧响应会静默反序列化成 false,开关显示失真
+    #[serde(default, alias = "routeViaZeroTier")]
     pub allow_default: bool,
     /// allowDefault 开关的锁定态(一期恒 false;多网络默认路由互斥等
     /// 未来语义预留)。serde default:旧 daemon 响应无此键时反序列化仍成功
@@ -220,4 +222,21 @@ pub struct PlanetIdentity {
 pub struct ShareLink {
     pub url: String,
     pub expires_at: u64, // unix 秒
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 旧 daemon 响应用 routeViaZeroTier 键名:缺 alias 会静默反序列化成
+    // false,GUI/CLI 的开关显示失真
+    #[test]
+    fn allow_default_reads_legacy_route_via_key() {
+        let json = r#"{"planet":"p","nwid":"n","name":null,"status":"OK","conflict":null,
+            "type":"PRIVATE","mac":"aa","interface":null,"mtu":2800,"assignedAddrs":[],
+            "managedRoutes":[],"dnsServers":[],"allowManaged":true,"allowGlobal":false,
+            "routeViaZeroTier":true,"allowDefaultLocked":false,"dnsMode":"none","customDns":[]}"#;
+        let e: NetworkEntry = serde_json::from_str(json).unwrap();
+        assert!(e.allow_default);
+    }
 }

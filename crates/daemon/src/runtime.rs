@@ -68,6 +68,20 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// netconf 本轮应写入系统 resolver 的 DNS servers,空即走 restore 分支。
+/// dnsMode=network 时先按 allowManaged 门控:off 意味着网络下发内容(含
+/// DNS)一律不进本机,与 spec 一级过滤口径一致;dnsMode=custom 豁免——
+/// 用户显式配置的 DNS 与 allowManaged 无关,后者只管网络下发的内容
+fn dns_servers_for(nl: Option<&NetLocal>, cfg: &NetConfig) -> Vec<String> {
+    match nl.map(|n| n.dns_mode.as_str()) {
+        Some("network") if nl.is_some_and(|n| n.allow_managed) => {
+            cfg.dns_servers.iter().map(|s| s.to_string()).collect()
+        }
+        Some("custom") => nl.map(|n| n.custom_dns.clone()).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 impl NodeSink for DaemonSink {
     fn on_event(&mut self, ev: NodeEvent) {
         // kind:常规生命周期事件记 "status",通道转换(副口换绑/隧道建断)记
@@ -224,11 +238,7 @@ impl NodeSink for DaemonSink {
                 // 网络的 apply 互斥(标记文件的 check-then-act 不能交叠)。
                 // 锁只包 DNS 操作,设备面与冲突扫描已在上方完成,不受影响
                 let nl_dns = lock(&self.net_local).get(&nwid).cloned();
-                let servers: Vec<String> = match nl_dns.as_ref().map(|n| n.dns_mode.as_str()) {
-                    Some("network") => cfg.dns_servers.iter().map(|s| s.to_string()).collect(),
-                    Some("custom") => nl_dns.map(|n| n.custom_dns).unwrap_or_default(),
-                    _ => Vec::new(),
-                };
+                let servers = dns_servers_for(nl_dns.as_ref(), &cfg);
                 let dns_domain = cfg.dns_domain.clone();
                 let app = self.app.clone();
                 let pid = self.planet_id.clone();
@@ -935,4 +945,64 @@ pub fn live_infos(state: &AppState) -> HashMap<String, LiveInfo> {
             (rt.planet_id.clone(), info)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    fn cfg(dns: &[&str]) -> NetConfig {
+        NetConfig {
+            nwid: 1,
+            name: String::new(),
+            mac: 0,
+            status: NetStatus::Ok,
+            is_private: true,
+            mtu: 2800,
+            netconf_revision: 0,
+            assigned: vec![],
+            routes: vec![],
+            dns_domain: None,
+            dns_servers: dns
+                .iter()
+                .map(|s| IpAddr::from(s.parse::<std::net::Ipv4Addr>().unwrap()))
+                .collect(),
+        }
+    }
+
+    fn nl(allow_managed: bool, dns_mode: &str, custom: &[&str]) -> NetLocal {
+        NetLocal {
+            allow_managed,
+            allow_global: false,
+            allow_default: false,
+            dns_mode: dns_mode.into(),
+            custom_dns: custom.iter().map(|s| s.to_string()).collect(),
+            cached_name: None,
+            alias: None,
+            routes_disabled: vec![],
+        }
+    }
+
+    // allowManaged off 时 network 模式不得把网络下发 DNS 写进 resolver:
+    // servers 为空 → on_net_config 走 restore 分支还原
+    #[test]
+    fn network_mode_gated_by_allow_managed() {
+        let c = cfg(&["10.10.10.10", "10.10.10.11"]);
+        assert!(dns_servers_for(Some(&nl(false, "network", &[])), &c).is_empty());
+        assert_eq!(
+            dns_servers_for(Some(&nl(true, "network", &[])), &c),
+            vec!["10.10.10.10".to_string(), "10.10.10.11".to_string()]
+        );
+    }
+
+    // custom 是用户显式配置,与 allowManaged(只管网络下发内容)无关
+    #[test]
+    fn custom_mode_exempt_from_allow_managed() {
+        let c = cfg(&["10.10.10.10"]);
+        assert_eq!(
+            dns_servers_for(Some(&nl(false, "custom", &["1.1.1.1"])), &c),
+            vec!["1.1.1.1".to_string()]
+        );
+    }
 }

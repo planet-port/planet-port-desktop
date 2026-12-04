@@ -21,6 +21,10 @@
   「托管路由全清」变为「仅默认路由不生效,其余托管路由照常」;新增
   `allowManaged`(off 后地址与路由全不进数据面)与 `allowGlobal`(off 后
   剔除公网 IP 空间的地址与路由,口径与 ZT 核心 InetAddress 一致)。
+- 混版(新 CLI/GUI + 旧 daemon)两个方向不对称:旧 daemon 响应的
+  `routeViaZeroTier` 键由客户端侧 `alias` 兼容读取;反向——新 CLI/GUI 发的
+  `allowDefault` 键在旧 daemon 的 set body 解析里会被静默忽略,返回 200
+  但开关并未生效,alias 修不了这个方向,只能升级 daemon。
 
 ## 清单
 
