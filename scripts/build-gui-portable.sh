@@ -43,6 +43,34 @@ resolve_latest_tag() { # $1=tag前缀(如 planet-portd/v) $2=allow_prerelease(tr
      .tag_name // empty"
 }
 
+latest_git_tag() { # $1=tag前缀 $2=allow_prerelease(true/false)
+  local refs
+  refs="$(gh api "repos/${REPO}/git/matching-refs/tags/$1" --paginate --jq '.[].ref')"
+  [ "$2" = true ] || refs="$(printf '%s\n' "$refs" | grep -v -- '-beta\.')"
+  printf '%s\n' "$refs" | sed 's|^refs/tags/||' | sort -V | tail -1
+}
+
+# 并发发版顺序保障:daemon/cli 与 gui 同批推 tag 时,若抢在对应 Release
+# 发布前解析"最新 release",会嵌到上一版(daemon 与 gui 同时推 tag 的
+# v0.8.0 即栽在此)。远端 git tag 比已发布 Release 新即有发版在途,
+# 轮询等它落地再取资产(上限 30 分钟,超时红构建——宁可失败也不嵌错
+# 版本;发版管线失败不会自愈,超时后须人工处理后重跑本 job)
+await_latest_release() { # $1=tag前缀(如 planet-portd/v) $2=allow_prerelease(true/false)
+  local prefix="$1" allow="$2" rel git_tag deadline
+  deadline=$(( $(date +%s) + 1800 ))
+  git_tag="$(latest_git_tag "$prefix" "$allow")"
+  while :; do
+    rel="$(resolve_latest_tag "$prefix" "$allow")"
+    if [ -z "$git_tag" ] || [ "$git_tag" = "$rel" ]; then
+      [ -n "$rel" ] || { echo "未找到 ${prefix} release" >&2; return 1; }
+      echo "$rel"; return 0
+    fi
+    [ "$(date +%s)" -ge "$deadline" ] && { echo "等待 ${git_tag} Release 发布超时(30 分钟)" >&2; return 1; }
+    echo "… ${git_tag} 已推 tag 未发布,等待 Release 落地" >&2
+    sleep 60
+  done
+}
+
 fetch_assets() { # $1=tag $2=triple $3=bin名(无扩展) → 解出二进制到 $RES。
   # find 定位不依赖归档内部布局(顶层目录有无均可)
   gh release download "$1" --repo "$REPO" \
@@ -95,10 +123,10 @@ else
   # 正式版与本地构建始终取最新稳定
   ALLOW=false
   case "${GITHUB_REF_NAME:-}" in *-beta.*) ALLOW=true ;; esac
-  DAEMON_TAG="$(resolve_latest_tag 'planet-portd/v' "$ALLOW")"
-  CLI_TAG="$(resolve_latest_tag 'planet-port/v' "$ALLOW")"
-  [ -n "$DAEMON_TAG" ] || { echo "未找到 planet-portd release,先发 daemon" >&2; exit 1; }
-  [ -n "$CLI_TAG" ] || { echo "未找到 planet-port release,先发 cli" >&2; exit 1; }
+  DAEMON_TAG="$(await_latest_release 'planet-portd/v' "$ALLOW")" \
+    || { echo "未找到 planet-portd release,先发 daemon" >&2; exit 1; }
+  CLI_TAG="$(await_latest_release 'planet-port/v' "$ALLOW")" \
+    || { echo "未找到 planet-port release,先发 cli" >&2; exit 1; }
   fetch_assets "$DAEMON_TAG" "$TRIPLE" planet-portd
   fetch_assets "$CLI_TAG" "$TRIPLE" planet-port
   DAEMON_VER="${DAEMON_TAG#planet-portd/v}"
