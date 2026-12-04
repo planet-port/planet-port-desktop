@@ -116,13 +116,23 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // macOS 点 Dock 图标:tao 委托在无可见窗口时返回 NO(系统零动作),
-            // 窗口恢复完全仰赖此事件——异常关窗进程仍存活时点图标可拉回
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                tray::show_main(app);
+            match event {
+                // Cmd-Q/应用菜单 Quit/Dock 右键 Quit 走 code=None:拦截退出,
+                // 与 CloseRequested 同款驻留托盘(彻底退出只有托盘菜单「退出」
+                // 的 app.exit(0),code=Some,不拦)
+                tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+                    api.prevent_exit();
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                        #[cfg(target_os = "macos")]
+                        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                    }
+                }
+                // macOS 点 Dock 图标:tao 委托在无可见窗口时返回 NO(系统零动作),
+                // 窗口恢复完全仰赖此事件——异常关窗进程仍存活时点图标可拉回
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => tray::show_main(app),
+                _ => {}
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         });
 }
