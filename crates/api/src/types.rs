@@ -95,10 +95,15 @@ pub struct PlanetDetail {
 pub struct RouteLine {
     pub target: String,
     pub via: Option<String>,
-    /// 用户按条停用:true = 不装入系统路由表(总开关仍由 routeViaZeroTier
+    /// 用户按条停用:true = 不装入系统路由表(总开关仍由 allowDefault
     /// 表达)。serde default:旧 daemon 响应无此键时反序列化仍成功
     #[serde(default)]
     pub disabled: bool,
+    /// true = 该路由即网络自身网段:停用它等于切断网络本段,GUI 据此
+    /// 不渲染逐条开关(替代旧「首条不渲染」下标启发式)。
+    /// serde default 同上
+    #[serde(default)]
+    pub own_subnet: bool,
 }
 
 /// GET /networks 的每一项
@@ -121,8 +126,18 @@ pub struct NetworkEntry {
     pub assigned_addrs: Vec<String>,
     pub managed_routes: Vec<RouteLine>,
     pub dns_servers: Vec<String>,
+    /// 官方四设置(allowManaged/allowGlobal/allowDefault)。serde default:
+    /// 旧 daemon 响应无这些键时反序列化仍成功
+    #[serde(default = "default_true")]
+    pub allow_managed: bool,
+    #[serde(default)]
+    pub allow_global: bool,
+    #[serde(default)]
     pub allow_default: bool,
-    pub route_via_locked: bool,
+    /// allowDefault 开关的锁定态(一期恒 false;多网络默认路由互斥等
+    /// 未来语义预留)。serde default:旧 daemon 响应无此键时反序列化仍成功
+    #[serde(default)]
+    pub allow_default_locked: bool,
     pub dns_mode: String, // none | network | custom
     pub custom_dns: Vec<String>,
 }

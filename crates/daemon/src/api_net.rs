@@ -2,7 +2,7 @@
 //! 错误码、错误体、响应结构({"result":"ok"}、{"networks":[...]}、
 //! NetworkEntry 字段)以 planet-port-api 类型为唯一基准。
 //!
-//! set 生效时机:routeViaZeroTier/routesDisabled 在写完 net_local 后由
+//! set 生效时机:allowDefault/allowManaged/allowGlobal/routesDisabled 在写完 net_local 后由
 //! 端点直接重放设备面(路由差分幂等),即时生效;dnsMode/alias 仍等下一
 //! 轮控制器 ConfigUpdate(DNS/名称在 sink 侧应用)。
 
@@ -19,7 +19,7 @@ use planet_port_api::types::{NetworkEntry, RouteLine};
 use serde_json::{json, Value};
 use zt_core::{NetConfig, NetStatus};
 
-use crate::registry::{DisabledRoute, NetDetached, NetLocal, RegistryEntry};
+use crate::registry::{is_own_subnet, DisabledRoute, NetDetached, NetLocal, RegistryEntry};
 use crate::runtime;
 use crate::state::{err, runtime_of, AppState, PlanetRuntime};
 use crate::world;
@@ -373,12 +373,16 @@ fn to_network_entry(
                 target: format!("{}/{}", r.target.addr, r.target.prefix),
                 via: r.via.map(|v| v.to_string()),
                 disabled: nl.route_is_disabled(r),
+                // 本段网段判定:该路由即分配地址所在网段,停用即切断本段
+                own_subnet: is_own_subnet(&r.target, &cfg.assigned),
             })
             .collect(),
         dns_servers: cfg.dns_servers.iter().map(|s| s.to_string()).collect(),
+        allow_managed: nl.allow_managed,
+        allow_global: nl.allow_global,
         allow_default: nl.allow_default,
         // 一期无锁定语义,恒 false
-        route_via_locked: false,
+        allow_default_locked: false,
         dns_mode: nl.dns_mode.clone(),
         custom_dns: nl.custom_dns.clone(),
     }
@@ -485,8 +489,10 @@ fn detached_entries(pid: &str, entry: &RegistryEntry) -> Vec<NetworkEntry> {
                 assigned_addrs: Vec::new(),
                 managed_routes: Vec::new(),
                 dns_servers: Vec::new(),
+                allow_managed: nd.local.allow_managed,
+                allow_global: nd.local.allow_global,
                 allow_default: nd.local.allow_default,
-                route_via_locked: false,
+                allow_default_locked: false,
                 dns_mode: nd.local.dns_mode.clone(),
                 custom_dns: nd.local.custom_dns.clone(),
             }
@@ -509,8 +515,10 @@ fn placeholder_entry(pid: &str, nwid: &str, nl: &NetLocal) -> NetworkEntry {
         assigned_addrs: Vec::new(),
         managed_routes: Vec::new(),
         dns_servers: Vec::new(),
+        allow_managed: nl.allow_managed,
+        allow_global: nl.allow_global,
         allow_default: nl.allow_default,
-        route_via_locked: false,
+        allow_default_locked: false,
         dns_mode: nl.dns_mode.clone(),
         custom_dns: nl.custom_dns.clone(),
     }
@@ -950,18 +958,26 @@ pub async fn net_set(
             None,
         ));
     }
-    // 契约字段:routeViaZeroTier bool / dnsMode 枚举 / customDns 数组
+    // 契约字段:allowManaged/allowGlobal/allowDefault bool(allowDefault 兼容
+    // 旧键 routeViaZeroTier)/ dnsMode 枚举 / customDns 数组
     let mut nl = net_local_of(Some(&rt), &entry, nwid_u);
-    if let Some(v) = body.get("routeViaZeroTier") {
-        match v.as_bool() {
-            Some(b) => nl.allow_default = b,
-            None => {
+    for key in ["allowManaged", "allowGlobal", "allowDefault"] {
+        if let Some(v) = body.get(key).or_else(|| {
+            // 旧键等价 allowDefault:GUI/CLI 新版只发新键,老脚本不受影响
+            (key == "allowDefault").then(|| body.get("routeViaZeroTier")).flatten()
+        }) {
+            let Some(b) = v.as_bool() else {
                 return Err(err(
                     StatusCode::BAD_REQUEST,
                     "badRequest",
-                    "routeViaZeroTier must be a boolean",
+                    &format!("{key} must be a boolean"),
                     None,
-                ))
+                ));
+            };
+            match key {
+                "allowManaged" => nl.allow_managed = b,
+                "allowGlobal" => nl.allow_global = b,
+                _ => nl.allow_default = b,
             }
         }
     }
@@ -1103,13 +1119,17 @@ pub async fn net_set(
         .find(|c| c.nwid == nwid_u);
     // 路由面即时生效:set 改变了过滤条件,以最新 netcfg 重算生效集合并
     // 直接重放设备面(apply 差分幂等:该装的补、该撤的删)。顺带消除
-    // routeViaZeroTier 变更「等下一轮 ConfigUpdate」的一期限制。快照/
+    // allowDefault 等设置变更「等下一轮 ConfigUpdate」的一期限制。快照/
     // 冲突/DNS 不在此重算,由下一轮 ConfigUpdate 收敛。阻塞系统调用放
     // 线程池;与 sink 驱动线程的 apply 由 plane Mutex 互斥
     if let Some(c) = &cfg {
-        if body.get("routesDisabled").is_some() || body.get("routeViaZeroTier").is_some() {
+        if ["routesDisabled", "allowDefault", "routeViaZeroTier", "allowManaged", "allowGlobal"]
+            .iter()
+            .any(|k| body.get(*k).is_some())
+        {
             let mut eff = c.clone();
             eff.routes = nl.effective_routes(&c.routes);
+            eff.assigned = nl.effective_assigned(&c.assigned);
             let plane = Arc::clone(&rt.plane);
             let frame_tx = Arc::clone(&rt.frame_tx);
             let stopping = Arc::clone(&rt.stopping);

@@ -484,7 +484,7 @@ pub async fn dump(
                 .map(|a| format!("{}/{}", a.addr, a.prefix))
                 .collect();
             out.push_str(&format!(
-                "  {:016x} {} assigned=[{}] routeViaZeroTier={}\n",
+                "  {:016x} {} assigned=[{}] allowDefault={}\n",
                 cfg.nwid,
                 crate::runtime::status_name(&cfg.status),
                 assigned.join(", "),
@@ -524,7 +524,7 @@ pub async fn dump(
     for k in keys {
         let nl = &entry.net_local[k];
         out.push_str(&format!(
-            "  {k} routeViaZeroTier={} dnsMode={} customDns=[{}]\n",
+            "  {k} allowDefault={} dnsMode={} customDns=[{}]\n",
             nl.allow_default,
             nl.dns_mode,
             nl.custom_dns.join(", ")

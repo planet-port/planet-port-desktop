@@ -174,6 +174,13 @@ fn parse_cidr(s: &str) -> Option<IpNet> {
     Some(IpNet { addr: addr.parse().ok()?, prefix: prefix.parse().ok()? })
 }
 
+/// target 是否为网络自身网段(主机位归零后与 assigned 各自归零网段全等,
+/// 复用 same_subnet 归一口径)。投影为 RouteLine.ownSubnet,GUI 逐条开关
+/// 渲染条件据此替代旧「首条下标」启发式
+pub(crate) fn is_own_subnet(target: &IpNet, assigned: &[IpNet]) -> bool {
+    assigned.iter().any(|a| same_subnet(a, target))
+}
+
 impl NetLocal {
     /// 该条托管路由是否被用户单独停用(via 全等 + target 网段归一后全等)
     pub fn route_is_disabled(&self, r: &ManagedRoute) -> bool {

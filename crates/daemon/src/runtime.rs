@@ -135,13 +135,15 @@ impl NodeSink for DaemonSink {
             NetConfigOp::Up | NetConfigOp::ConfigUpdate => {
                 // netconf 到名即缓存(空名跳过;远端改名跟随)
                 self.cache_net_name(nwid, &cfg.name);
-                // 路由过滤:总开关 off 全清,on 时剔除按条停用清单
-                // (见 NetLocal::effective_routes)。无 NetLocal 的网络
-                // (理论不可达,join 建条目后才可能有 netconf)不过滤
+                // 本地设置过滤(见 NetLocal::effective_routes/effective_assigned):
+                // 对 NetConfig 整体过滤后单点下发,下游(快照/冲突重扫/设备
+                // 重建缓存)全部消费过滤后集合,口径自动一致。无 NetLocal 的
+                // 网络(理论不可达,join 建条目后才可能有 netconf)不过滤
                 let nl = lock(&self.net_local).get(&nwid).cloned();
                 let mut cfg = cfg;
                 if let Some(nl) = &nl {
                     cfg.routes = nl.effective_routes(&cfg.routes);
+                    cfg.assigned = nl.effective_assigned(&cfg.assigned);
                 }
                 let r = lock(&self.plane).apply(&cfg, &self.frame_tx);
                 // 设备层错误入查询面:核心报 OK 但设备没建起来/地址路由没挂上
@@ -529,10 +531,10 @@ pub(crate) fn rescan_conflicts(app: &AppState) {
         if rt.stopping.load(Ordering::SeqCst) {
             continue;
         }
-        // 停用清单取运行时镜像快照:被停用的托管路由不参与冲突判定,
-        // 与 sink 侧 on_net_config 的过滤后集合保持同一口径
-        // (net_cache 快照由 sink 写入的过滤后 cfg 构成,本侧不过滤
-        // 会出现"自扫不命中、重扫命中"的口径分裂)
+        // 本地设置过滤取运行时镜像(与 sink 侧 on_net_config 同一
+        // effective_routes/effective_assigned 口径):net_cache 快照由 sink
+        // 写入的过滤后 cfg 构成,本侧不过滤会出现"自扫不命中、重扫命中"
+        // 的口径分裂
         let net_local = lock(&rt.net_local).clone();
         // node 锁(networks 快照)先收集完再写 conflicts:缩锁跨度,与
         // handler 侧 planets→node 的取锁方向一致,不成环
@@ -540,17 +542,19 @@ pub(crate) fn rescan_conflicts(app: &AppState) {
             .networks()
             .iter()
             .map(|c| {
-                let routes = net_local
-                    .get(&c.nwid)
+                let nl = net_local.get(&c.nwid);
+                let routes = nl
                     .map(|nl| nl.effective_routes(&c.routes))
                     .unwrap_or_else(|| c.routes.clone());
-                let subnets: Vec<IpNet> = c
-                    .assigned
+                let assigned = nl
+                    .map(|nl| nl.effective_assigned(&c.assigned))
+                    .unwrap_or_else(|| c.assigned.clone());
+                let subnets: Vec<IpNet> = assigned
                     .iter()
                     .cloned()
                     .chain(routes.iter().map(|r| r.target.clone()))
                     .collect();
-                let addrs: Vec<IpAddr> = c.assigned.iter().map(|a| a.addr).collect();
+                let addrs: Vec<IpAddr> = assigned.iter().map(|a| a.addr).collect();
                 (
                     c.nwid,
                     scan_hit(&cache, &rt.planet_id, c.nwid, &subnets, &addrs)
