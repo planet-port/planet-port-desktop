@@ -38,8 +38,8 @@ const DEFAULT_PLANET = '__default__';
 
 /// 添加网络抽屉(布局同 iOS JoinNetworkSheet):行星选择(桌面多行星并发
 /// 特有,iOS 单隧道无此字段,置首)→ 网络 ID 组(输入框右端内嵌扫码钮,
-/// 识别二维码中的 16hex 回填)+ routeVia 开关 + DNS 三段四槽。daemon join
-/// 不收路由/DNS 参数,非默认值经 setNetwork 随后补投
+/// 识别二维码中的 16hex 回填)+ allowDefault 开关 + DNS 三段四槽。daemon
+/// join 不收路由/DNS 参数,非默认值经 setNetwork 随后补投
 export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPlanet?: string; onClose: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -51,7 +51,7 @@ export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPl
   const [nwid, setNwid] = useState('');
   /// 首页空卡入口按分组预选行星(托盘/无来源时仍为默认行星)
   const [planet, setPlanet] = useState(defaultPlanet ?? '');
-  const [routeVia, setRouteVia] = useState(false);
+  const [allowDefault, setAllowDefault] = useState(false);
   const [dnsMode, setDnsMode] = useState('none');
   const [slots, setSlots] = useState<DnsSlots>(emptySlots());
   const [showScanner, setShowScanner] = useState(false);
@@ -71,8 +71,8 @@ export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPl
         throw new Error(t('join.duplicate', { id }));
       }
       await api.joinNetwork(id, planet || undefined);
-      if (routeVia || dnsMode !== 'none') {
-        await api.setNetwork(id, { routeViaZeroTier: routeVia, dnsMode, customDns: servers }, planet || undefined);
+      if (allowDefault || dnsMode !== 'none') {
+        await api.setNetwork(id, { allowDefault, dnsMode, customDns: servers }, planet || undefined);
       }
     },
     onSuccess: () => {
@@ -144,11 +144,11 @@ export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPl
         </section>
         <section className={sectionCard}>
           <div className={kvRow}>
-            <span className={kvLabel}>{t('join.routeVia')}</span>
+            <span className={kvLabel}>{t('join.allowDefault')}</span>
             {/* Radix 受控开关:点击即回调 onCheckedChange(boolean),无自管 onClick */}
-            <Switch checked={routeVia} onCheckedChange={setRouteVia} />
+            <Switch checked={allowDefault} onCheckedChange={setAllowDefault} />
           </div>
-          <p className={`${sectionFoot} ${rowDivider}`}>{t('join.routeViaFooter')}</p>
+          <p className={`${sectionFoot} ${rowDivider}`}>{t('join.allowDefaultFooter')}</p>
         </section>
         <h4 className={groupTitle}>DNS</h4>
         <section className={sectionCard}>

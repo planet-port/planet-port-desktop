@@ -15,7 +15,7 @@ beforeEach(() => {
   invokeMock.mockReset();
   invokeMock.mockImplementation((cmd: string) => {
     if (cmd === 'get_status') return Promise.resolve({ planets: [{ id: '1', name: 'gozi25', icon: '', color: '', type: 'custom', status: 'running', enabled: true, online: true, nodeId: '1792e3382e', coreVersion: null, latencyMs: 12, networkCount: 2, port: 9993, transport: null, tcpFallbackRelay: null }] });
-    if (cmd === 'get_networks') return Promise.resolve({ networks: [{ planet: '1', nwid: '9536600adcf2b350', name: '办公网', status: 'OK', conflict: null, type: 'PRIVATE', mac: 'aabbccddeeff', interface: 'zt0', mtu: 2800, assignedAddrs: [], managedRoutes: [], dnsServers: [], routeViaZeroTier: false, routeViaLocked: false, dnsMode: 'none', customDns: [] }] });
+    if (cmd === 'get_networks') return Promise.resolve({ networks: [{ planet: '1', nwid: '9536600adcf2b350', name: '办公网', status: 'OK', conflict: null, type: 'PRIVATE', mac: 'aabbccddeeff', interface: 'zt0', mtu: 2800, assignedAddrs: [], managedRoutes: [], dnsServers: [], allowManaged: true, allowGlobal: false, allowDefault: false, allowDefaultLocked: false, dnsMode: 'none', customDns: [] }] });
     return Promise.resolve({});
   });
 });

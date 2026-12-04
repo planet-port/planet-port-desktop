@@ -45,7 +45,7 @@ const network = {
   planet: 'p1', nwid: '9536600adcf2b350', name: '测试网', status: 'OK', conflict: null,
   type: 'PUBLIC', mac: 'aa:bb:cc:dd:ee:ff', interface: 'feth0', mtu: 2800,
   assignedAddrs: ['10.0.0.1'], managedRoutes: [], dnsServers: [],
-  routeViaZeroTier: false, routeViaLocked: false, dnsMode: 'none', customDns: [],
+  allowManaged: true, allowGlobal: false, allowDefault: false, allowDefaultLocked: false, dnsMode: 'none', customDns: [],
 };
 
 function emit(event: string, payload: unknown) {

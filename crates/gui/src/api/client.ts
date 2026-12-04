@@ -42,7 +42,9 @@ export const api = {
   setNetwork: (
     nwid: string,
     body: {
-      routeViaZeroTier?: boolean;
+      allowManaged?: boolean;
+      allowGlobal?: boolean;
+      allowDefault?: boolean;
       dnsMode?: string;
       customDns?: string[];
       routesDisabled?: { target: string; via: string | null }[];

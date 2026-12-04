@@ -50,6 +50,9 @@ export interface RouteLine {
   via: string | null;
   /// daemon 侧按停用清单计算:true = 此条不装入系统路由表
   disabled?: boolean;
+  /// daemon 侧按分配网段计算:true = 此条即网络自身网段,停用即切断
+  /// 网络本段,详情抽屉不渲染启停开关
+  ownSubnet?: boolean;
 }
 
 export interface NetworkEntry {
@@ -68,8 +71,14 @@ export interface NetworkEntry {
   assignedAddrs: string[];
   managedRoutes: RouteLine[];
   dnsServers: string[];
-  routeViaZeroTier: boolean;
-  routeViaLocked: boolean;
+  /// 官方四设置之 allowManaged(off 后地址与路由全不进数据面)
+  allowManaged: boolean;
+  /// 官方四设置之 allowGlobal(off 后剔除公网 IP 空间的地址与路由)
+  allowGlobal: boolean;
+  /// 官方四设置之 allowDefault(off 仅默认路由不生效,其余托管路由照常)
+  allowDefault: boolean;
+  /// allowDefault 开关锁定态(一期恒 false)
+  allowDefaultLocked: boolean;
   dnsMode: string; // none | network | custom
   customDns: string[];
 }

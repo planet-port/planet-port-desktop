@@ -13,13 +13,18 @@ const { invokeMock, saveDialogMock } = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: saveDialogMock }));
 
-/// 详情参数面 fixture:MAC 裸 12 hex、地址 1 条、路由含直连(via=null)、DNS v4+v6 混合
+/// 详情参数面 fixture:MAC 裸 12 hex、地址 1 条、路由含本段网段(ownSubnet)
+/// 与直连(via=null)、DNS v4+v6 混合
 const row = {
   planet: '3530253632', nwid: '5cf54f1815588318', name: '办公网', status: 'OK',
   conflict: null, type: 'PRIVATE', mac: 'aabbccddeeff', interface: 'feth4', mtu: 2800,
   assignedAddrs: ['10.121.17.100'],
-  managedRoutes: [{ target: '10.121.0.0/16', via: '10.121.17.1' }, { target: '192.168.0.0/24', via: null }],
-  dnsServers: [], routeViaZeroTier: true, routeViaLocked: false, dnsMode: 'none',
+  managedRoutes: [
+    { target: '10.121.0.0/16', via: '10.121.17.1', ownSubnet: true },
+    { target: '192.168.0.0/24', via: null, ownSubnet: false },
+  ],
+  dnsServers: [], allowManaged: true, allowGlobal: false, allowDefault: true,
+  allowDefaultLocked: false, dnsMode: 'none',
   customDns: ['10.0.0.1', 'fd00::1'],
 } as NetworkEntry;
 
@@ -106,17 +111,45 @@ describe('NetworkDialog 网络详情', () => {
     }));
   });
 
-  it('routeVia 锁定:开关禁用且显示锁定文案', async () => {
-    renderDialog({ routeViaLocked: true });
+  it('allowDefault 锁定:开关禁用且显示锁定文案', async () => {
+    renderDialog({ allowDefaultLocked: true });
     expect(await screen.findByText(/多网络同时连接时不可用/)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toBeDisabled();
   });
 
-  it('routeVia 未锁定:开关可用且已开启,文案为通用说明', async () => {
+  it('allowDefault 未锁定:开关可用且已开启,文案说明 off 仅跳默认路由', async () => {
     renderDialog();
-    expect(await screen.findByText(/开启后此网络的默认路由经 ZeroTier 隧道转发/)).toBeInTheDocument();
+    expect(await screen.findByText(/关闭后仅默认路由不经过 ZeroTier,其余托管路由不受影响/)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toBeEnabled();
     expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('allowManaged 关闭时 allowGlobal/allowDefault 开关置灰,自身仍可开', async () => {
+    renderDialog({ allowManaged: false });
+    await screen.findByText(/关闭后此网络的地址与路由都不进入数据面/);
+    expect(screen.getByRole('switch', { name: '接管网络配置' })).toBeEnabled();
+    expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: '允许公网段地址与路由' })).toBeDisabled();
+  });
+
+  it('本段网段路由行(ownSubnet)不渲染启停开关,其余路由行有开关', async () => {
+    renderDialog();
+    await screen.findByText(/10\.121\.0\.0\/16/);
+    // 全弹层仅 1 个路由启停开关:本段网段行无开关(停用即切断网络本段)
+    const switches = screen.getAllByRole('switch').filter(el =>
+      el.getAttribute('aria-label')?.includes('10.121.0.0/16') || el.getAttribute('aria-label')?.includes('192.168.0.0/24'));
+    expect(switches).toHaveLength(1);
+    expect(switches[0].getAttribute('aria-label')).toContain('192.168.0.0/24');
+  });
+
+  it('路由停用后 target 置灰 muted 并提交 routesDisabled', async () => {
+    renderDialog({ managedRoutes: [{ target: '192.168.0.0/24', via: null, ownSubnet: false }] });
+    const sw = await screen.findByRole('switch', { name: /192\.168\.0\.0\/24/ });
+    fireEvent.click(sw);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('set_network', expect.objectContaining({
+      body: { routesDisabled: [{ target: '192.168.0.0/24', via: null }] },
+    })));
+    expect(screen.getByText('192.168.0.0/24')).toHaveClass('text-[var(--muted)]');
   });
 
   it('删除网络:确认后 remove_network', async () => {

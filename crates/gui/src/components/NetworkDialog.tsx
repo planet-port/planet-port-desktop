@@ -39,8 +39,9 @@ function formatMac(mac: string): string {
 /// 网络详情(布局同 iOS NetworkDetailView,全部即时生效无保存按钮):
 /// 基础信息行(ID 行点击复制+二维码入口/MAC 可复制) + 分配地址逐行可复制
 /// (IPv4 优先排序,2026-11-24 口径) +
-/// 托管路由(target↔via 点击切换,直连不可切) + DNS(模式即点即生效,custom 槽
-/// 失焦且合法时自动应用,network 模式只读展示下发服务器) + routeVia 开关 +
+/// 托管路由(target↔via 点击切换,直连不可切;ownSubnet 行无启停开关) +
+/// DNS(模式即点即生效,custom 槽失焦且合法时自动应用,network 模式只读
+/// 展示下发服务器) + 官方三设置开关(managed 关闭时其余置灰) +
 /// 居中红字删除(=remove 彻底删除,断开保留配置走卡片开关)。广播/桥接两行不做(daemon NetworkEntry 未暴露)
 export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEntry; onClose: () => void; onDone: () => void }) {
   const { t } = useTranslation();
@@ -50,7 +51,9 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
   /// (ui-x/Dialog onClosed)才回调父层 onClose 清理(父层条件渲染才卸载)
   const [open, setOpen] = useState(true);
   const close = () => setOpen(false);
-  const [routeVia, setRouteVia] = useState(row.routeViaZeroTier);
+  const [allowManaged, setAllowManaged] = useState(row.allowManaged);
+  const [allowGlobal, setAllowGlobal] = useState(row.allowGlobal);
+  const [allowDefault, setAllowDefault] = useState(row.allowDefault);
   const [dnsMode, setDnsMode] = useState(row.dnsMode);
   const [slots, setSlots] = useState<DnsSlots>(() => serversToSlots(row.customDns));
   /// 已应用的 customDns(逗号连接串):custom 槽失焦时对比,有差异才发请求
@@ -75,7 +78,9 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
   /// 失败 toast + 调用方回滚本地态)
   const apply = useMutation({
     mutationFn: (body: {
-      routeViaZeroTier?: boolean;
+      allowManaged?: boolean;
+      allowGlobal?: boolean;
+      allowDefault?: boolean;
       dnsMode?: string;
       customDns?: string[];
       routesDisabled?: { target: string; via: string | null }[];
@@ -140,11 +145,25 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
     apply.mutate({ dnsMode: 'custom', customDns: servers }, { onSuccess: () => setSavedServers(servers.join(',')) });
   };
   /// 开关即时生效:下一态由 Radix onCheckedChange(boolean) 给出(禁用态下
-  /// 原件不触发点击,这里仍保留守卫兜底 routeViaLocked),失败回滚本地态
-  const toggleRouteVia = (next: boolean) => {
-    if (disconnected || row.routeViaLocked) return;
-    setRouteVia(next);
-    apply.mutate({ routeViaZeroTier: next }, { onError: () => setRouteVia(!next) });
+  /// 原件不触发点击,这里仍保留守卫兜底 allowDefaultLocked),失败回滚本地态
+  const toggleAllowDefault = (next: boolean) => {
+    if (disconnected || row.allowDefaultLocked) return;
+    setAllowDefault(next);
+    apply.mutate({ allowDefault: next }, { onError: () => setAllowDefault(!next) });
+  };
+  /// allowManaged 即时通道:off 时另两开关仅置灰不回滚(状态保持,重新
+  /// on 后原样恢复);失败回滚自身
+  const toggleAllowManaged = (next: boolean) => {
+    if (disconnected) return;
+    const prev = allowManaged;
+    setAllowManaged(next);
+    apply.mutate({ allowManaged: next }, { onError: () => setAllowManaged(prev) });
+  };
+  const toggleAllowGlobal = (next: boolean) => {
+    if (disconnected || !allowManaged) return;
+    const prev = allowGlobal;
+    setAllowGlobal(next);
+    apply.mutate({ allowGlobal: next }, { onError: () => setAllowGlobal(prev) });
   };
   const del = useMutation({
     mutationFn: () => api.removeNetwork(row.nwid, row.planet),
@@ -211,8 +230,8 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
           ) : (
             row.managedRoutes.map((r, i) => {
               const off = disabledRoutes.has(routeKey(r));
-              // 首条 = 网络自身网段:停用它即切断网络本段,不提供开关
-              const essential = i === 0;
+              // 本段网段(daemon ownSubnet 判定)不提供开关:停用它即切断
+              // 网络本段(旧「首条下标」启发式由服务端语义判定替代)
               return (
               <div className="kv" key={`${r.target}/${r.via ?? ''}/${i}`}>
                 <span>{t('networks.routeLabel', { index: i + 1 })}</span>
@@ -225,7 +244,7 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
                   >
                     {expandedRoutes.has(i) && r.via ? `via ${r.via}` : r.target}
                   </button>
-                  {!essential && (
+                  {!r.ownSubnet && (
                     <Switch
                       checked={!off}
                       onCheckedChange={(next: boolean) => toggleRouteEnabled(i, next)}
@@ -269,16 +288,39 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
         </section>
         <section className="detail-section">
           <div className="kv">
-            <span>{t('join.routeVia')}</span>
+            <span>{t('join.allowManaged')}</span>
             <Switch
-              checked={routeVia}
-              onCheckedChange={toggleRouteVia}
-              disabled={row.routeViaLocked || disconnected}
-              aria-label={t('join.routeVia')}
+              checked={allowManaged}
+              onCheckedChange={toggleAllowManaged}
+              disabled={disconnected}
+              aria-label={t('join.allowManaged')}
+            />
+          </div>
+          <p className="section-foot">{t('join.allowManagedOffFooter')}</p>
+          <div className="kv">
+            <span>{t('join.allowGlobal')}</span>
+            <Switch
+              checked={allowGlobal}
+              onCheckedChange={toggleAllowGlobal}
+              disabled={!allowManaged || disconnected}
+              aria-label={t('join.allowGlobal')}
+            />
+          </div>
+          <div className="kv">
+            <span>{t('join.allowDefault')}</span>
+            <Switch
+              checked={allowDefault}
+              onCheckedChange={toggleAllowDefault}
+              disabled={!allowManaged || row.allowDefaultLocked || disconnected}
+              aria-label={t('join.allowDefault')}
             />
           </div>
           <p className="section-foot">
-            {disconnected ? t('networks.disconnectedHint') : (row.routeViaLocked ? t('networks.routeViaLocked') : t('join.routeViaFooter'))}
+            {disconnected
+              ? t('networks.disconnectedHint')
+              : row.allowDefaultLocked
+                ? t('networks.allowDefaultLocked')
+                : t('join.allowDefaultFooter')}
           </p>
         </section>
         <section className="detail-section">
