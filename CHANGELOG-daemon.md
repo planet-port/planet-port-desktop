@@ -2,6 +2,15 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 daemon 侧用户可感知变更。
 
+## planet-portd/v1.0.0（2026-12-05）
+### 修复
+
+- **daemon：**allowManaged off 切断网络下发 DNS 并补 allowDefault 旧键 alias
+### 新增
+
+- **daemon：**每网络设置对齐官方四设置
+- **daemon：**sink 与 set 端点接入地址过滤并透出本段网段标记
+
 ## 未发布
 ### 破坏性变更
 
