@@ -488,7 +488,7 @@ pub async fn dump(
                 cfg.nwid,
                 crate::runtime::status_name(&cfg.status),
                 assigned.join(", "),
-                nl.route_via_zero_tier
+                nl.allow_default
             ));
         }
     }
@@ -525,7 +525,7 @@ pub async fn dump(
         let nl = &entry.net_local[k];
         out.push_str(&format!(
             "  {k} routeViaZeroTier={} dnsMode={} customDns=[{}]\n",
-            nl.route_via_zero_tier,
+            nl.allow_default,
             nl.dns_mode,
             nl.custom_dns.join(", ")
         ));

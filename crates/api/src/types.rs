@@ -121,7 +121,7 @@ pub struct NetworkEntry {
     pub assigned_addrs: Vec<String>,
     pub managed_routes: Vec<RouteLine>,
     pub dns_servers: Vec<String>,
-    pub route_via_zero_tier: bool,
+    pub allow_default: bool,
     pub route_via_locked: bool,
     pub dns_mode: String, // none | network | custom
     pub custom_dns: Vec<String>,

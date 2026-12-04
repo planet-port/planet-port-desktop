@@ -272,10 +272,13 @@ fn normalize_cidr(s: &str) -> Option<String> {
     Some(format!("{addr}/{prefix}"))
 }
 
-/// NetLocal 默认项:managed 路由走 ZeroTier 接口,无 DNS 覆写
+/// NetLocal 默认项:官方四设置缺省(managed on / global off / default off),
+/// 无 DNS 覆写
 fn default_net_local() -> NetLocal {
     NetLocal {
-        route_via_zero_tier: true,
+        allow_managed: true,
+        allow_global: false,
+        allow_default: false,
         dns_mode: "none".into(),
         custom_dns: Vec::new(),
         cached_name: None,
@@ -373,7 +376,7 @@ fn to_network_entry(
             })
             .collect(),
         dns_servers: cfg.dns_servers.iter().map(|s| s.to_string()).collect(),
-        route_via_zero_tier: nl.route_via_zero_tier,
+        allow_default: nl.allow_default,
         // 一期无锁定语义,恒 false
         route_via_locked: false,
         dns_mode: nl.dns_mode.clone(),
@@ -482,7 +485,7 @@ fn detached_entries(pid: &str, entry: &RegistryEntry) -> Vec<NetworkEntry> {
                 assigned_addrs: Vec::new(),
                 managed_routes: Vec::new(),
                 dns_servers: Vec::new(),
-                route_via_zero_tier: nd.local.route_via_zero_tier,
+                allow_default: nd.local.allow_default,
                 route_via_locked: false,
                 dns_mode: nd.local.dns_mode.clone(),
                 custom_dns: nd.local.custom_dns.clone(),
@@ -506,7 +509,7 @@ fn placeholder_entry(pid: &str, nwid: &str, nl: &NetLocal) -> NetworkEntry {
         assigned_addrs: Vec::new(),
         managed_routes: Vec::new(),
         dns_servers: Vec::new(),
-        route_via_zero_tier: nl.route_via_zero_tier,
+        allow_default: nl.allow_default,
         route_via_locked: false,
         dns_mode: nl.dns_mode.clone(),
         custom_dns: nl.custom_dns.clone(),
@@ -951,7 +954,7 @@ pub async fn net_set(
     let mut nl = net_local_of(Some(&rt), &entry, nwid_u);
     if let Some(v) = body.get("routeViaZeroTier") {
         match v.as_bool() {
-            Some(b) => nl.route_via_zero_tier = b,
+            Some(b) => nl.allow_default = b,
             None => {
                 return Err(err(
                     StatusCode::BAD_REQUEST,

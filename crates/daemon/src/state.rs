@@ -41,7 +41,7 @@ pub struct PlanetRuntime {
     /// 来时数据面全灭而状态层全绿(2026-11-24 feth 断网事故的教训)
     pub device_errors: Arc<Mutex<HashMap<u64, String>>>,
     /// nwid → NetLocal:registry.net_local 的运行时镜像,sink 在驱动线程
-    /// 读它取 route_via_zero_tier,set/join handler 写它(registry 为持久层)。
+    /// 读它取 allow_default,set/join handler 写它(registry 为持久层)。
     /// 选它而非"sink 直接锁 registry":stop 路径持 registry 锁时 sink 若也
     /// 等同一把锁,驱动线程会被 REST 拖住(死等风险),镜像代价最小。
     pub net_local: Arc<Mutex<HashMap<u64, NetLocal>>>,

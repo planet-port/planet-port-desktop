@@ -373,7 +373,7 @@ pub fn networkinfo(
         n.dns_servers.join(", "),
         n.custom_dns.join(", "),
     );
-    println!("routeVia  {}", n.route_via_zero_tier);
+    println!("routeVia  {}", n.allow_default);
     if let Some(c) = &n.conflict {
         println!("conflict  {c}");
     }

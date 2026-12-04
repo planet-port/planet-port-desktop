@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use zt_core::ManagedRoute;
+use zt_core::{IpNet, ManagedRoute};
 
 /// daemon 级身份模式:Shared = 所有 planet 共享 config 根的全局身份
 /// (identity.public/secret,缺省);Independent = 每 planet 用各自
@@ -90,12 +90,45 @@ pub struct DisabledRoute {
     pub via: Option<String>,
 }
 
+/// 公网 IP 空间判定(口径与 ZT 核心 InetAddress 及三移动端一致):
+/// 私网 10/8、172.16/12、192.168/16,CGNAT 100.64/10,环回、链路本地、
+/// 组播/保留、未指定视为非公网;v6 仅 ULA/链路本地/环回/组播/未指定非公网
+pub(crate) fn is_global_net(n: &IpNet) -> bool {
+    match n.addr {
+        std::net::IpAddr::V4(a) => {
+            let o = a.octets();
+            let (p, q) = (o[0], o[1]);
+            if p == 0 || p == 10 || p == 127 || p >= 224 { return false; }
+            if p == 172 && (16..=31).contains(&q) { return false; }
+            if p == 192 && q == 168 { return false; }
+            if p == 169 && q == 254 { return false; }
+            if p == 100 && (64..=127).contains(&q) { return false; }
+            true
+        }
+        std::net::IpAddr::V6(a) => {
+            let o = a.octets();
+            if o[0] & 0xfe == 0xfc { return false; }                    // fc00::/7
+            if o[0] == 0xfe && o[1] & 0xc0 == 0x80 { return false; }    // fe80::/10
+            if o[0] == 0xff { return false; }                           // ff00::/8
+            !o[..15].iter().all(|&b| b == 0)                            // ::/::1
+        }
+    }
+}
+
 /// 单个网络的本地配置(route/dns 策略)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetLocal {
-    /// 默认 true:managed 路由经 ZeroTier 虚拟接口下发
-    pub route_via_zero_tier: bool,
+    /// 官方四设置之 allowManaged:off → 地址与路由全不进数据面(网络仍 join)
+    #[serde(default = "default_true")]
+    pub allow_managed: bool,
+    /// 官方四设置之 allowGlobal:off → 剔除公网 IP 空间的地址与路由
+    #[serde(default)]
+    pub allow_global: bool,
+    /// 官方四设置之 allowDefault(旧名 routeViaZeroTier)。off 仅默认路由
+    /// 不生效,其余托管路由照常(官方语义;旧版 off 全清为已废弃行为)
+    #[serde(default, alias = "routeViaZeroTier")]
+    pub allow_default: bool,
     /// "none" | "network" | "custom"
     pub dns_mode: String,
     pub custom_dns: Vec<String>,
@@ -114,22 +147,59 @@ pub struct NetLocal {
     pub routes_disabled: Vec<DisabledRoute>,
 }
 
+/// 网段匹配键归一化:地址主机位按前缀归零(IPv4/IPv6 各自掩码,跨族 false)。
+/// 停用清单与托管路由双侧同归一,控制器/用户输入的表达差异(如
+/// "10.9.3.4/16" vs "10.9.0.0/16")在比较处消解
+fn same_subnet(a: &IpNet, b: &IpNet) -> bool {
+    if a.prefix != b.prefix {
+        return false;
+    }
+    match (a.addr, b.addr) {
+        (std::net::IpAddr::V4(x), std::net::IpAddr::V4(y)) => {
+            let p = u32::from(a.prefix).min(32);
+            let m = if p == 0 { 0 } else { u32::MAX << (32 - p) };
+            u32::from(x) & m == u32::from(y) & m
+        }
+        (std::net::IpAddr::V6(x), std::net::IpAddr::V6(y)) => {
+            let p = u128::from(a.prefix).min(128);
+            let m = if p == 0 { 0 } else { u128::MAX << (128 - p) };
+            u128::from(x) & m == u128::from(y) & m
+        }
+        _ => false,
+    }
+}
+
+fn parse_cidr(s: &str) -> Option<IpNet> {
+    let (addr, prefix) = s.split_once('/')?;
+    Some(IpNet { addr: addr.parse().ok()?, prefix: prefix.parse().ok()? })
+}
+
 impl NetLocal {
-    /// 该条托管路由是否被用户单独停用(target/via 全等)
+    /// 该条托管路由是否被用户单独停用(via 全等 + target 网段归一后全等)
     pub fn route_is_disabled(&self, r: &ManagedRoute) -> bool {
         let via = r.via.map(|v| v.to_string());
         self.routes_disabled.iter().any(|d| {
-            d.target == format!("{}/{}", r.target.addr, r.target.prefix) && d.via == via
+            d.via == via
+                && parse_cidr(&d.target).map(|t| same_subnet(&t, &r.target)).unwrap_or(false)
         })
     }
 
-    /// 实际生效的 managed routes:总开关 off → 全清;on → 剔除停用清单
-    /// 命中项。sink 的 on_net_config 与 set 端点的即时重放共用本口径
+    /// 实际生效的 managed routes:四级过滤 managed→global→default→逐条停用。
+    /// sink 的 on_net_config 与 set 端点的即时重放共用本口径
     pub fn effective_routes(&self, routes: &[ManagedRoute]) -> Vec<ManagedRoute> {
-        if !self.route_via_zero_tier {
-            return Vec::new();
-        }
-        routes.iter().filter(|r| !self.route_is_disabled(r)).cloned().collect()
+        if !self.allow_managed { return Vec::new(); }
+        routes.iter().filter(|r| {
+            if !self.allow_global && is_global_net(&r.target) { return false; }
+            if !self.allow_default && r.target.prefix == 0 { return false; }
+            !self.route_is_disabled(r)
+        }).cloned().collect()
+    }
+
+    /// 实际生效的分配地址(allowManaged/allowGlobal 同口径)
+    pub fn effective_assigned(&self, assigned: &[IpNet]) -> Vec<IpNet> {
+        if !self.allow_managed { return Vec::new(); }
+        if self.allow_global { return assigned.to_vec(); }
+        assigned.iter().filter(|a| !is_global_net(a)).cloned().collect()
     }
 }
 
@@ -215,5 +285,85 @@ impl Registry {
             return Err(e);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod official_filter_tests {
+    use super::*;
+    use std::net::IpAddr;
+    use std::str::FromStr;
+
+    fn ipnet(s: &str) -> IpNet {
+        let (a, p) = s.split_once('/').unwrap();
+        IpNet { addr: IpAddr::from_str(a).unwrap(), prefix: p.parse().unwrap() }
+    }
+
+    fn route(target: &str, via: Option<&str>) -> ManagedRoute {
+        ManagedRoute { target: ipnet(target),
+            via: via.map(|v| IpAddr::from_str(v).unwrap()), metric: 0 }
+    }
+
+    fn nl(allow_managed: bool, allow_global: bool, allow_default: bool) -> NetLocal {
+        NetLocal { allow_managed, allow_global, allow_default, dns_mode: "none".into(),
+            custom_dns: vec![], cached_name: None, alias: None, routes_disabled: vec![] }
+    }
+
+    // off 语义修正:仅跳默认路由,其余照常(官方 allowDefault)
+    #[test]
+    fn allow_default_off_keeps_non_default_routes() {
+        let n = nl(true, true, false);
+        let got = n.effective_routes(&[route("0.0.0.0/0", None), route("::/0", Some("fd00::1")),
+                                       route("10.0.0.0/24", Some("10.0.0.1"))]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].target, ipnet("10.0.0.0/24"));
+    }
+
+    #[test]
+    fn allow_global_off_filters_global_space() {
+        let n = nl(true, false, true);
+        let got = n.effective_routes(&[route("8.8.8.0/24", Some("10.0.0.1")), route("10.0.0.0/24", None)]);
+        assert_eq!(got.len(), 1);
+        let addrs = n.effective_assigned(&[ipnet("10.0.0.5/24"), ipnet("8.8.8.8/32")]);
+        assert_eq!(addrs, vec![ipnet("10.0.0.5/24")]);
+    }
+
+    #[test]
+    fn allow_managed_off_clears_both() {
+        let n = nl(false, true, true);
+        assert!(n.effective_routes(&[route("10.0.0.0/24", None)]).is_empty());
+        assert!(n.effective_assigned(&[ipnet("10.0.0.5/24")]).is_empty());
+    }
+
+    #[test]
+    fn global_classification_matches_zt_core() {
+        for s in ["100.64.0.1/10", "127.0.0.1/8", "169.254.1.1/16", "224.0.0.1/4",
+                  "fd00::1/8", "fe80::1/10", "::1/128", "ff02::1/8"] {
+            assert!(!is_global_net(&ipnet(s)), "{s}");
+        }
+        for s in ["1.1.1.1/32", "172.32.0.1/12", "2001:db8::1/64"] {
+            assert!(is_global_net(&ipnet(s)), "{s}");
+        }
+    }
+
+    #[test]
+    fn legacy_route_via_key_migrates_via_alias() {
+        let json = r#"{"routeViaZeroTier":true,"dnsMode":"none","customDns":[]}"#;
+        let n: NetLocal = serde_json::from_str(json).unwrap();
+        assert!(n.allow_default);
+        assert!(n.allow_managed);
+        assert!(!n.allow_global);
+    }
+
+    #[test]
+    fn disabled_matches_target_via_after_normalization() {
+        let mut n = nl(true, true, true);
+        n.routes_disabled = vec![DisabledRoute { target: "172.16.1.0/24".into(), via: Some("10.0.0.1".into()) },
+                                 DisabledRoute { target: "10.9.0.0/16".into(), via: None }];
+        let got = n.effective_routes(&[route("172.16.1.0/24", Some("10.0.0.1")),
+                                       route("172.16.1.0/24", None),
+                                       route("10.9.3.4/16", None),
+                                       route("10.0.0.0/24", None)]);
+        assert_eq!(got.len(), 2);   // 直连 172.16.1.0/24 与 10.0.0.0/24 留存
     }
 }
