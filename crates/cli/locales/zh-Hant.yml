@@ -122,6 +122,7 @@
   cli.service.failureRestarted: "處理程序被強制結束,但失敗復原策略已將其重新拉起"
   cli.service.winRemoved: "已刪除 Windows 服務 %{name}"
   cli.service.pathAdded: "已加入 PATH: %{dir}(重開終端後 planet-port 可直接使用)"
+  cli.service.pathAddedService: "已加入 PATH: %{dir}(本次安裝經 SSH/服務會話執行,環境廣播無法到達桌面,需登出重登或重啟後新開終端才可直接使用)"
   cli.service.pathRemoved: "已從 PATH 移除: %{dir}"
   cli.service.pathFailed: "PATH %{action} 失敗(不影響安裝/解除安裝): %{e}"
   cli.service.winState: "  服務狀態: %{state}"

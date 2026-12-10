@@ -42,5 +42,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
     # Machine PATH 注册(service/windows.rs):注册表读写 + WM_SETTINGCHANGE 广播
     "Win32_System_Registry",
+    # WM_SETTINGCHANGE 广播跨不跨会话的判定(ProcessIdToSessionId)
+    "Win32_System_RemoteDesktop",
     "Win32_UI_WindowsAndMessaging",
 ] }

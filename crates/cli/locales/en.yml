@@ -136,6 +136,7 @@
   cli.service.failureRestarted: "Process was killed, but the failure recovery policy relaunched it"
   cli.service.winRemoved: "Removed Windows service %{name}"
   cli.service.pathAdded: "Added to PATH: %{dir} (reopen terminal to use planet-port directly)"
+  cli.service.pathAddedService: "Added to PATH: %{dir} (installed from an SSH/service session, the environment broadcast cannot reach the desktop; log off and back on or reboot before new terminals pick it up)"
   cli.service.pathRemoved: "Removed from PATH: %{dir}"
   cli.service.pathFailed: "PATH %{action} failed (install/uninstall unaffected): %{e}"
   cli.service.winState: "  Service state: %{state}"

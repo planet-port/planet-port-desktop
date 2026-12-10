@@ -716,7 +716,10 @@ fn write_machine_path(key: HKEY, value: &str, vtype: REG_VALUE_TYPE) -> Result<(
 }
 
 /// 广播 WM_SETTINGCHANGE:explorer 收到后刷新其环境副本,此后新开的
-/// 终端直接拿到新 PATH;已开终端读的是启动时快照,Windows 机制无热刷新
+/// 终端直接拿到新 PATH;已开终端读的是启动时快照,Windows 机制无热刷新。
+/// 注意窗口消息不跨会话:经 SSH/服务(session 0)安装时,广播到不了桌面
+/// 会话的 explorer,新开终端要等注销重登或重启才拿到新 PATH——调用方
+/// 须用 [in_service_session] 区分提示语
 fn broadcast_env_change() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
@@ -734,6 +737,17 @@ fn broadcast_env_change() {
             std::ptr::null_mut(),
         );
     }
+}
+
+/// 当前进程是否运行在非交互会话(session 0,SSH/服务)。查询失败按是
+/// 兜底——宁可让交互场景的用户多看一句"需注销重登",不可让 SSH 安装
+/// 用户误以为重开终端就能用
+fn in_service_session() -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+    let mut session_id: u32 = 0;
+    unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session_id) == 0 || session_id == 0 }
 }
 
 /// 打开环境键执行编辑,确保句柄在所有路径上都被关闭。
@@ -790,7 +804,14 @@ fn machine_path_add(json: bool) {
         Some(joined)
     });
     match result {
-        Ok(()) => progress(json, rust_i18n::t!("cli.service.pathAdded", dir = BIN_DIR).to_string()),
+        Ok(()) => {
+            let msg = if in_service_session() {
+                rust_i18n::t!("cli.service.pathAddedService", dir = BIN_DIR).to_string()
+            } else {
+                rust_i18n::t!("cli.service.pathAdded", dir = BIN_DIR).to_string()
+            };
+            progress(json, msg);
+        }
         Err(e) => progress(json, rust_i18n::t!("cli.service.pathFailed", action = "add", e = e).to_string()),
     }
 }
