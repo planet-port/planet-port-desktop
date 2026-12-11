@@ -2,7 +2,7 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 daemon 侧用户可感知变更。
 
-## planet-portd/v1.0.0（2026-12-05）
+## planet-portd/v0.9.0（2026-12-11）
 ### 修复
 
 - **daemon：**allowManaged off 切断网络下发 DNS 并补 allowDefault 旧键 alias
