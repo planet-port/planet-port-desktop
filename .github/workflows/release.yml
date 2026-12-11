@@ -491,10 +491,22 @@ jobs:
           sed -i "s/__VERSION__/$VER/" ../scripts/tap-formula.rb
           envsubst < ../scripts/tap-formula.rb > planet-port.rb
           git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/planet-port/homebrew-tap.git" tap
+          # 版本回退守卫:旧 tag 的 suite 迟到或被 rerun 时(2026-12-11 v0.9.0
+          # suite 重跑把已发布的 0.9.1 公式回滚),低于 tap 现行版本即放弃推送;
+          # 同版本放行——suite 重跑注入更新的 daemon 时 hash 需要刷新
+          OLD_VER="$(sed -n 's/^  version "\(.*\)"$/\1/p' tap/Formula/planet-port.rb)"
+          if [ -n "$OLD_VER" ] && [ "$OLD_VER" != "$VER" ] \
+             && [ "$(printf '%s\n%s\n' "$OLD_VER" "$VER" | sort -V | tail -1)" = "$OLD_VER" ]; then
+            echo "tap 现行 ${OLD_VER} 高于本次 ${VER}，判定为迟到/乱序发布，跳过推送"
+            exit 0
+          fi
           cp planet-port.rb tap/Formula/planet-port.rb
+          # 同版本且内容一致时 commit 无可提交会红构建,公式未变即无事可推
+          git -C tap add Formula/planet-port.rb
+          [ -n "$(git -C tap status --porcelain)" ] || { echo "公式与 tap 现行内容一致，跳过推送"; exit 0; }
           cd tap && git config user.name "github-actions[bot]" \
             && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
-            && git add Formula/planet-port.rb && git commit -m "planet-port $VER (daemon $DAEMON_VER)" && git push
+            && git commit -m "planet-port $VER (daemon $DAEMON_VER)" && git push
 
   # GUI(Tauri)桌面安装包 + 免安装包:与 cargo-dist 产物同 tag 发布。
   # 依赖链:host 完成(Release 已建)后才上传;PR 仅 plan 不触发本 job。
