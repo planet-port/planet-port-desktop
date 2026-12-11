@@ -2,6 +2,11 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 cli 侧用户可感知变更。
 
+## planet-port/v0.9.2（2026-12-11）
+### 修复
+
+- **install：**homebrew tap 公式推送增加版本回退守卫
+
 ## planet-port/v0.9.1（2026-12-11）
 ### 修复
 
