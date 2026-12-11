@@ -1,7 +1,7 @@
 {
   "name": "planet-port-gui",
   "private": true,
-  "version": "0.9.1",
+  "version": "0.9.2-dev",
   "type": "module",
   "scripts": {
     "dev": "vite",
