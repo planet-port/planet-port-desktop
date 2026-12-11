@@ -3480,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "planet-port-gui"
-version = "0.9.1-dev"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "planet-port-api",

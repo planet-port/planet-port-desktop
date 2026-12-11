@@ -2,6 +2,11 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 gui 侧用户可感知变更。
 
+## planet-port-gui/v0.9.1（2026-12-11）
+### 修复
+
+- **gui：**修复依赖安全漏洞并收敛 dev 传递依赖到修复版
+
 ## planet-port-gui/v0.9.0（2026-12-05）
 ### Feat
 
