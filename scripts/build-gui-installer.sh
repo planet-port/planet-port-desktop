@@ -35,7 +35,8 @@ RES="$GUI/src-tauri/resources/$TRIPLE"
 # 0. 内嵌二进制来源:默认取各自最新稳定 release 资产(daemon/cli 独立发版
 #    后,GUI 只内嵌已发布版本,永不内嵌未发布的本地构建,保证版本如实);
 #    PLANET_LOCAL_BINS=1 时回退本地构建(开发调试/迁移期无 release 可拉)。
-#    GUI 自身不依赖 zt-core(仅 planet-port-api),无需 bootstrap ZT 源码。
+#    GUI 自身不依赖 zt-core(仅 planet-port-api);但 PLANET_LOCAL_BINS=1 会本地构建
+#    daemon,须先跑 scripts/bootstrap.sh 拉取 ZT 核心源码。
 REPO="planet-port/planet-port-desktop"
 
 resolve_latest_tag() { # $1=tag前缀(如 planet-portd/v) $2=allow_prerelease(true/false)

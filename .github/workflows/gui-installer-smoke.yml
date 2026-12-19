@@ -2,11 +2,11 @@ name: gui-installer-smoke
 
 # 安装包冒烟:在本平台真装一遍(dmg 无安装钩子不在此列),验证钩子把 daemon 装好、
 # 重跑幂等、卸载默认移除 daemon 且数据目录保留、保留出口生效。手动触发,或改到
-# 打包相关文件的 PR 触发;产物不发布。daemon/cli 资产默认拉最新 release(需 GH_TOKEN)
+# 打包相关文件的 PR 触发;产物不发布。cli/daemon 用本分支本地构建(见 Fetch ZeroTier core sources)
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['crates/gui/src-tauri/tauri.conf.json', 'crates/gui/src-tauri/packaging/**', 'scripts/build-gui-installer.sh', '.github/workflows/gui-installer-smoke.yml']
+    paths: ['crates/gui/src-tauri/tauri.conf.json', 'crates/gui/src-tauri/packaging/**', 'scripts/build-gui-installer.sh', 'crates/cli/**', '.github/workflows/gui-installer-smoke.yml']
 
 permissions:
   contents: read
@@ -40,10 +40,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential file
+      # 冒烟要验的是本分支的 cli + 钩子组合,用本地构建的二进制而非已发布资产
+      # (PLANET_LOCAL_BINS=1);daemon 构建(zt-core)需 ZeroTier 核心源码先就位
+      - name: Fetch ZeroTier core sources
+        shell: bash
+        run: bash scripts/bootstrap.sh
       - name: Build installers
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLANET_LOCAL_BINS: "1"
         run: bash scripts/build-gui-installer.sh
 
       # pkg:不开 app 即在线(service status 退出码 0);重跑幂等。macOS install 不等在线,给 RunAtLoad 拉起留余量
