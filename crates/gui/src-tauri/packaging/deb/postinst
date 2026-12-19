@@ -1,0 +1,17 @@
+#!/bin/sh
+# deb postinst:安装阶段经内嵌 CLI 装 daemon(服务 + 二进制 + PATH 入口)。
+# 幂等与降级保护由 `planet-port install --no-downgrade` 保证;失败只警告,
+# 不让 dpkg 半配置——GUI 已就位,首启引导门会兜底
+set -e
+case "$1" in
+  configure)
+    for cli in "/usr/lib/Planet Port/resources/"*/planet-port; do
+      [ -x "$cli" ] || continue
+      if ! "$cli" install --yes --no-downgrade --json >/dev/null; then
+        echo "planet-port: daemon 安装未成功,打开 Planet Port 按引导重试" >&2
+      fi
+      break
+    done
+    ;;
+esac
+exit 0

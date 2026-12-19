@@ -1,0 +1,13 @@
+#!/bin/sh
+# deb postrm:purge 时清 debconf 库;daemon 的移除已在 prerm remove 完成。
+# 与 debconf 同批被卸时 confmodule 可能已不存在,不能让 purge 因此失败
+set -e
+case "$1" in
+  purge)
+    if [ -f /usr/share/debconf/confmodule ]; then
+      . /usr/share/debconf/confmodule
+      db_purge || true
+    fi
+    ;;
+esac
+exit 0

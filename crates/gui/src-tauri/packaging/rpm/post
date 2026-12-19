@@ -1,0 +1,12 @@
+#!/bin/sh
+# rpm %post:首次安装($1=1)与升级($1=2)都经内嵌 CLI 装 daemon,install 自身幂等;
+# 失败只警告,不让 rpm 事务失败——首启引导门会兜底
+set -e
+for cli in "/usr/lib/Planet Port/resources/"*/planet-port; do
+  [ -x "$cli" ] || continue
+  if ! "$cli" install --yes --no-downgrade --json >/dev/null; then
+    echo "planet-port: daemon install failed; open Planet Port to retry" >&2
+  fi
+  break
+done
+exit 0

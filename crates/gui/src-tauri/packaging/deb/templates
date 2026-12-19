@@ -1,0 +1,7 @@
+Template: planet-port/remove-daemon
+Type: boolean
+Default: true
+Description: Remove the background service planet-portd when uninstalling?
+ The daemon and CLI binaries will be removed. The data directory is kept.
+Description-zh_CN: 卸载时一并移除后台服务 planet-portd？
+ 将删除 daemon 与 CLI 二进制，数据目录保留。

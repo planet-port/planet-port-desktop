@@ -1,0 +1,12 @@
+#!/bin/sh
+# pkg postinstall(installer 以 root 执行):经 .app 内嵌 CLI 装 daemon。
+# 失败只警告不让 installer 报错——首启引导门会兜底
+set -e
+for cli in "/Applications/Planet Port.app/Contents/Resources/resources/"*/planet-port; do
+  [ -x "$cli" ] || continue
+  if ! "$cli" install --yes --no-downgrade --json >/dev/null; then
+    echo "planet-port: daemon install failed; open Planet Port to retry" >&2
+  fi
+  break
+done
+exit 0

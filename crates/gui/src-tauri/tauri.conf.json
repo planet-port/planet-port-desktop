@@ -33,7 +33,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "appimage"],
+    "targets": ["dmg", "nsis", "deb", "rpm"],
     "resources": ["resources/"],
     "icon": [
       "icons/32x32.png",
@@ -42,6 +42,26 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "macOS": { "minimumSystemVersion": "12.0" }
+    "macOS": { "minimumSystemVersion": "12.0" },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "packaging/windows/hooks.nsh",
+        "languages": ["English", "SimpChinese"]
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": ["debconf"],
+        "files": { "/usr/share/debconf/templates/planet-port": "packaging/deb/templates" },
+        "postInstallScript": "packaging/deb/postinst",
+        "preRemoveScript": "packaging/deb/prerm",
+        "postRemoveScript": "packaging/deb/postrm"
+      },
+      "rpm": {
+        "postInstallScript": "packaging/rpm/post",
+        "preRemoveScript": "packaging/rpm/preun"
+      }
+    }
   }
 }

@@ -1,0 +1,17 @@
+#!/bin/sh
+# rpm %preun:卸载($1=0)时移除 daemon,数据目录保留;升级($1>=1)不触发。
+# rpm 脚本无法交互,保留 daemon 的唯一出口是标志文件(一次性,读后删除)。
+# 此时尚未删包文件,内嵌 CLI 仍可用
+set -e
+FLAG=/etc/planet-port/keep-on-uninstall
+[ "$1" = 0 ] || exit 0
+if [ -e "$FLAG" ]; then
+  rm -f "$FLAG"; rmdir /etc/planet-port 2>/dev/null || true
+  exit 0
+fi
+for cli in "/usr/lib/Planet Port/resources/"*/planet-port; do
+  [ -x "$cli" ] || continue
+  "$cli" uninstall --json >/dev/null || echo "planet-port: daemon uninstall failed; run: planet-port uninstall" >&2
+  break
+done
+exit 0

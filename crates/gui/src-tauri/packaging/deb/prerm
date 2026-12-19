@@ -1,0 +1,26 @@
+#!/bin/sh
+# deb prerm:卸载(remove)时问是否一并移除 daemon——默认移除,数据目录保留。
+# debconf 提问默认 true;标志文件存在则跳过提问直接保留(预置/非交互场景);
+# 升级(upgrade)不触发。此时尚未删包文件,内嵌 CLI 仍可用
+set -e
+FLAG=/etc/planet-port/keep-on-uninstall
+[ "$1" = remove ] || exit 0
+if [ -e "$FLAG" ]; then
+  rm -f "$FLAG"; rmdir /etc/planet-port 2>/dev/null || true
+  exit 0
+fi
+# confmodule 在无前端环境会经 frontend 从脚本头部重跑本脚本,其上只能放幂等步骤;
+# 模板经 Tauri files 落在 /usr/share/debconf,debconf 只对 config/preinst/postinst
+# 自动加载 /var/lib/dpkg/info/<pkg>.templates,prerm 必须显式载入
+. /usr/share/debconf/confmodule
+db_x_loadtemplatefile /usr/share/debconf/templates/planet-port planet-port || true
+db_input high planet-port/remove-daemon || true
+db_go || true
+db_get planet-port/remove-daemon || true
+[ "$RET" = "true" ] || exit 0
+for cli in "/usr/lib/Planet Port/resources/"*/planet-port; do
+  [ -x "$cli" ] || continue
+  "$cli" uninstall --json >/dev/null || echo "planet-port: daemon 卸载未成功,可稍后手动: planet-port uninstall" >&2
+  break
+done
+exit 0
