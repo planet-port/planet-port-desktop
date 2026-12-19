@@ -164,7 +164,7 @@ fn decide(installed: Option<&str>, yes: bool, no_downgrade: bool) -> Decision {
 }
 
 /// 已装 CLI 的版本号(执行 `--version`,取首行第二 token);未安装/执行失败返回 None
-/// (失败视作版本未知,按"有旧版"处理走确认)
+/// (缺失或执行失败都视作未装,decide 走 Proceed 直接安装)
 fn installed_version() -> Option<String> {
     if !Path::new(service::CLI_BIN).is_file() {
         return None;
