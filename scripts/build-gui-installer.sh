@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# 组装 GUI 免安装形态:内嵌 daemon/cli release 资产到 resources → tauri build → 平台包
+# 组装 GUI 独立安装包:内嵌 daemon/cli release 资产到 resources → tauri build → 平台安装器
 #
-# 用法: scripts/build-gui-portable.sh [target-triple]
+# 用法: scripts/build-gui-installer.sh [target-triple]
 #   交叉构建传 triple(与 cargo --target 同款);也兼容 release.yml 的 TARGET 环境变量
 #   (位置参数优先于环境变量,两者皆空时取 rustc host triple)
 #
-# 产物:
-#   mac/linux   → target[/triple]/release/bundle/{dmg,appimage}(bundle 内嵌 resources/<triple>/)
-#   windows     → target/release/bundle/planet-port-<ver>-x64-portable.zip
-#                 (tauri 2 无 zip bundle target,以 no-bundle 产物自组,命名不可变)
+# 产物(按平台):
+#   windows → target[/triple]/release/bundle/nsis/*-setup.exe
+#   linux   → target[/triple]/release/bundle/{deb/*.deb,rpm/*.rpm}
+#   mac     → target[/triple]/release/bundle/dmg/*.dmg
+#             + bundle/macos/Planet Port_<ver>_<arch>.pkg
+#             (Tauri 无 pkg target,由本脚本用 pkgbuild 从 .app 另打;postinstall 装 daemon)
 #
-# resources 布局(消费端 crates/gui/src-tauri/src/bootstrap.rs):
+# resources 布局(消费端 crates/gui/src-tauri/src/bootstrap.rs 与 src-tauri/packaging/ 钩子):
 #   resources/<triple>/{planet-portd[, .exe], planet-port[, .exe][, wintun.dll], manifest.json}
 #   manifest.json 精确格式 {"daemon":"X.Y.Z","cli":"X.Y.Z","target":"<triple>"}
 set -euo pipefail
@@ -133,13 +135,13 @@ else
   CLI_VER="${CLI_TAG#planet-port/v}"
 fi
 
-# 2. 版本与平台杂项:manifest 记 daemon/cli 各自版本;wintun 随 win 包分发
-# GUI 自身版本:便携 zip 命名用(发版时三源已由 release.sh 同步)
+# 2. 版本与平台杂项:manifest 记 daemon/cli 各自版本;wintun 随安装包分发
+# GUI 自身版本:pkg 文件名与版本剥离用(发版时三源已由 release.sh 同步)
 GUI_VER="$(awk '/^version = /{gsub(/"/, "", $3); print $3; exit}' "$ROOT/crates/gui/src-tauri/Cargo.toml")"
 [ -n "$GUI_VER" ] || { echo "无法提取 gui 版本" >&2; exit 1; }
 
 if [ "$WIN_TARGET" = 1 ]; then
-  # wintun 随便携包分发;SHA256 与 dist 管线同款口径,不符即中止
+  # wintun 随安装包分发(NSIS 落 resources,内嵌 CLI install 需同目录有它);SHA256 与 dist 管线同款口径,不符即中止
   cp "$ROOT/third_party/wintun/wintun.dll" "$RES/"
   want="e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
   # SHA256 工具探测:macOS 无 sha256sum,优先 shasum,Linux/CI 用 sha256sum(与 bootstrap.sh 同款口径)
@@ -153,27 +155,41 @@ else
 fi
 printf '{"daemon":"%s","cli":"%s","target":"%s"}\n' "$DAEMON_VER" "$CLI_VER" "$TRIPLE" > "$RES/manifest.json"
 
-# 3. GUI 构建:win 走 no-bundle 自组 zip,其余 bundle(dmg/appimage)。
+# 3. GUI 构建:按平台选 bundle 目标——win → nsis,linux → deb,rpm,mac → dmg。
 #    tauri 2 以 CLI 调用目录(crates/gui)为 beforeBuildCommand 的 cwd
+case "$TRIPLE" in
+  *windows*) BUNDLES=nsis ;;
+  *linux*)   BUNDLES=deb,rpm ;;
+  *)         BUNDLES=dmg ;;
+esac
 cd "$GUI"
 pnpm install --frozen-lockfile
-if [ "$WIN_TARGET" = 1 ]; then
-  pnpm tauri build --no-bundle
-  STAGE="$ROOT/target/portable-stage"
-  rm -rf "$STAGE"
-  mkdir -p "$STAGE/resources"
-  cp "$ROOT/target/release/planet-port-gui.exe" "$STAGE/"
-  # 只收当前 triple,避免把 host 上其它目标的资源带进便携包
-  cp -R "$RES" "$STAGE/resources/"
-  (cd "$STAGE" && powershell -NoProfile -Command "Compress-Archive -Path * -DestinationPath 'planet-port-${GUI_VER}-x64-portable.zip' -Force")
-  mkdir -p "$ROOT/target/release/bundle"
-  mv "$STAGE/planet-port-${GUI_VER}-x64-portable.zip" "$ROOT/target/release/bundle/"
-  rm -rf "$STAGE"
-elif [ "$TRIPLE" = "$HOST" ]; then
-  pnpm tauri build
+if [ "$TRIPLE" = "$HOST" ]; then
+  pnpm tauri build --bundles "$BUNDLES"
+  BUNDLE_DIR="$ROOT/target/release/bundle"
 else
   # 交叉构建:GUI 与 daemon/cli 同 target,bundle 落 target/<triple>/release/bundle
-  pnpm tauri build --target "$TRIPLE"
+  pnpm tauri build --target "$TRIPLE" --bundles "$BUNDLES"
+  BUNDLE_DIR="$ROOT/target/$TRIPLE/release/bundle"
 fi
 
-echo "portable build done: $TRIPLE daemon v$DAEMON_VER + cli v$CLI_VER"
+# 4. macOS pkg:payload 为 tauri 产出的 .app(与 dmg 同一 .app,不维护两套),落
+#    /Applications;postinstall 在 src-tauri/packaging/macos,以 root 跑内嵌 CLI install。
+#    pkgbuild 是宿主工具,Intel 交叉构建同样适用。pkg 版本号只认 x.y.z,剥掉 -dev/-beta 段
+case "$TRIPLE" in
+  *apple-darwin*)
+    APP="$BUNDLE_DIR/macos/Planet Port.app"
+    [ -d "$APP" ] || { echo "未找到 $APP,dmg 构建未产出 .app" >&2; exit 1; }
+    PKG_VER="$(printf '%s' "$GUI_VER" | sed -E 's/^([0-9]+(\.[0-9]+){0,2}).*/\1/')"
+    PKG="$BUNDLE_DIR/macos/Planet Port_${GUI_VER}_${TRIPLE%%-*}.pkg"
+    PKGROOT="$BUNDLE_DIR/macos/pkgroot"
+    rm -rf "$PKGROOT"; mkdir -p "$PKGROOT"
+    # ditto 保留 .app 内符号链接与元数据(cp -R 在部分宿主上会丢)
+    ditto "$APP" "$PKGROOT/Planet Port.app"
+    pkgbuild --root "$PKGROOT" --identifier com.planetport.desktop --version "$PKG_VER" \
+      --install-location /Applications --scripts "$GUI/src-tauri/packaging/macos" "$PKG"
+    rm -rf "$PKGROOT"
+    ;;
+esac
+
+echo "installer build done: $TRIPLE daemon v$DAEMON_VER + cli v$CLI_VER"
