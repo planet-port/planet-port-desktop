@@ -40,6 +40,9 @@ export default {
     keepWaiting: 'Keep waiting', stopWaiting: 'Stop waiting',
     installSuccess: 'Installed',
     skipInstall: 'Skip for now',
+    /// BootInstallGate-specific keys
+    bootInstallDesc: 'First run: the background service planet-portd v{{version}} needs to be installed. The system will ask for administrator access.',
+    installNow: 'Install',
   },
   identity: {
     section: 'Node identity',

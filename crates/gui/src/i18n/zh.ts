@@ -40,6 +40,9 @@ export default {
     keepWaiting: '继续等待', stopWaiting: '取消等待',
     installSuccess: '安装完成',
     skipInstall: '暂不安装',
+    /// 启动安装门(BootInstallGate)专用键
+    bootInstallDesc: '首次使用需安装后台服务 planet-portd v{{version}}，安装时系统会请求管理员授权。',
+    installNow: '安装',
   },
   identity: {
     section: '节点身份',

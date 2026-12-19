@@ -164,7 +164,7 @@ fn stage_and_spawn(app: &tauri::AppHandle) -> Result<(), String> {
     std::thread::spawn(move || {
         // 先宣告进入提权阶段:mac 密码框/Windows UAC 可能长时间挂起,前端须即刻切安装态
         let _ = app.emit("install-progress", "elevating");
-        let ok = spawn_elevated_wait(&cli, &["install", "--yes", "--json"]);
+        let ok = spawn_elevated_wait(&cli, &["install", "--yes", "--no-downgrade", "--json"]);
         let _ = app.emit("install-progress", "waiting-daemon");
         let online = wait_port(WAIT_ONLINE_SECS);
         if ok && online {
@@ -208,7 +208,7 @@ fn spawn_elevated_wait(cli: &std::path::Path, args: &[&str]) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
     let verb = to_wide("runas");
     let file = to_wide(&cli.to_string_lossy());
-    // 参数均为固定字面量("install --yes --json"),无需二次引号
+    // 参数均为固定字面量("install --yes --no-downgrade --json"),无需二次引号
     let params = to_wide(&args.join(" "));
     let ret = unsafe {
         ShellExecuteW(
@@ -277,7 +277,7 @@ mod tests {
     fn elevated_cmd_builds_osascript_with_quoted_path_and_args() {
         let argv = elevated_cmd(
             std::path::Path::new("/Users/u/Library/Application Support/x/staging/planet-port"),
-            &["install", "--yes", "--json"],
+            &["install", "--yes", "--no-downgrade", "--json"],
         );
         assert_eq!(argv.len(), 2);
         assert_eq!(argv[0], "-e");
@@ -290,8 +290,8 @@ mod tests {
         );
         // 参数统一走单引号字面量(sh 语义与裸写等价)
         assert!(
-            line.contains("'install' '--yes' '--json'"),
-            "install/--yes/--json 须在命令内: {line}"
+            line.contains("'install' '--yes' '--no-downgrade' '--json'"),
+            "install/--yes/--no-downgrade/--json 须在命令内: {line}"
         );
     }
 

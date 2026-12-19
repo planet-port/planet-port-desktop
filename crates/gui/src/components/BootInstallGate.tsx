@@ -9,15 +9,20 @@ import { FAIL_REASON_KEYS } from './ReinstallDialog';
 /// 等待兜底时限与 ReinstallDialog 同源(提权进程无法中止,超时≠失败)
 const WAIT_TIMEOUT_MS = 180_000;
 
-type Phase = 'waiting' | 'failed' | 'timeout';
+type Phase = 'confirm' | 'waiting' | 'failed' | 'timeout';
 
 /// 启动安装门:daemon 未装(token 文件不存在)且 GUI 携带内嵌资源时全屏
-/// 等待自动安装(用户口径:不询问,装好直接进首页)。事件链与
-/// ReinstallDialog 同源:install-progress / done / failed;装好即落门,
-/// 失败/超时门内重试或放弃(放弃进首页,设置抽屉仍可手动安装)
-export default function BootInstallGate({ onFinished }: { onFinished: () => void }) {
+/// 一屏说明(confirm)——用户点「安装」才提权,系统密码框/UAC 不无故弹出。
+/// 等待/失败/超时态与 ReinstallDialog 同源:install-progress / done / failed;
+/// 装好即落门,失败/超时门内重试或放弃(放弃进首页,设置抽屉仍可手动安装)
+export default function BootInstallGate({
+  daemonVersion, onFinished,
+}: {
+  daemonVersion: string;
+  onFinished: () => void;
+}) {
   const { t } = useTranslation();
-  const [phase, setPhase] = useState<Phase>('waiting');
+  const [phase, setPhase] = useState<Phase>('confirm');
   const [reason, setReason] = useState('');
   /// 事件回调持有旧闭包读不到最新 phase,镜像进 ref
   const phaseRef = useRef(phase);
@@ -48,7 +53,6 @@ export default function BootInstallGate({ onFinished }: { onFinished: () => void
   };
 
   useEffect(() => {
-    beginInstall();
     const unsubs = [
       listen('install-progress', () => {
         // 超时态下来进度 = 后端其实还活着:退回等待并重挂兜底计时
@@ -71,7 +75,7 @@ export default function BootInstallGate({ onFinished }: { onFinished: () => void
       clearTimeout(waitTimer.current);
       for (const u of unsubs) void u.then(f => f());
     };
-    // 挂载即自动开始,流程只跑一次(beginInstall 内部状态自洽,无需依赖)
+    // 监听随挂载注册一次,确认态下无安装在跑不会收到事件
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -82,6 +86,19 @@ export default function BootInstallGate({ onFinished }: { onFinished: () => void
       data-testid="boot-install-gate"
     >
       <img src={logo} alt="logo" className="size-16 rounded-[12px]" />
+      {phase === 'confirm' && (
+        <div className="flex flex-col items-center gap-3" data-testid="boot-install-confirm">
+          <p className="m-0 max-w-[320px] text-center leading-[1.6]">
+            {t('settings.bootInstallDesc', { version: daemonVersion })}
+          </p>
+          <div className="flex gap-2">
+            <Button onClick={onFinished}>{t('settings.skipInstall')}</Button>
+            <Button variant="primary" data-testid="boot-install-start" onClick={beginInstall}>
+              {t('settings.installNow')}
+            </Button>
+          </div>
+        </div>
+      )}
       {phase === 'waiting' && (
         <div className="flex items-center gap-2.5" data-testid="boot-install-waiting">
           <span
