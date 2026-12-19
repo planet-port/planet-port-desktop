@@ -1,0 +1,119 @@
+name: gui-installer-smoke
+
+# 安装包冒烟:在本平台真装一遍(dmg 无安装钩子不在此列),验证钩子把 daemon 装好、
+# 重跑幂等、卸载默认移除 daemon 且数据目录保留、保留出口生效。手动触发,或改到
+# 打包相关文件的 PR 触发;产物不发布。daemon/cli 资产默认拉最新 release(需 GH_TOKEN)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['crates/gui/src-tauri/tauri.conf.json', 'crates/gui/src-tauri/packaging/**', 'scripts/build-gui-installer.sh', '.github/workflows/gui-installer-smoke.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+          - os: windows-latest
+          - os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: crates/gui/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - name: Install Linux GUI deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential file
+      - name: Build installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/build-gui-installer.sh
+
+      # pkg:不开 app 即在线(service status 退出码 0);重跑幂等。macOS install 不等在线,给 RunAtLoad 拉起留余量
+      - name: Smoke (macOS pkg)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="$(ls target/release/bundle/macos/Planet\ Port_*_aarch64.pkg)"
+          sudo installer -pkg "$PKG" -target /
+          for i in $(seq 1 15); do /usr/local/bin/planet-port service status && break; sleep 1; done
+          /usr/local/bin/planet-port service status
+          sudo installer -pkg "$PKG" -target /
+          /usr/local/bin/planet-port service status
+
+      # NSIS 静默安装(/S)走 POSTINSTALL 钩子;静默卸载取 MessageBox /SD 默认=移除 daemon。
+      # 卸载器以 _?= 原地执行(值须是最后一个参数且不得含引号;经单一字符串传参,避免
+      # PowerShell 对含空格的数组元素自动加引号),Start-Process -Wait 才等得到真实结束
+      - name: Smoke (Windows NSIS)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem target\release\bundle\nsis\*-setup.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          & 'C:\Program Files\planet-port\planet-port.exe' service status
+          if ($LASTEXITCODE -ne 0) { throw "daemon not online after install" }
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          & 'C:\Program Files\planet-port\planet-port.exe' service status
+          if ($LASTEXITCODE -ne 0) { throw "daemon not online after reinstall" }
+          $uninst = 'C:\Program Files\Planet Port\uninstall.exe'
+          Start-Process -FilePath $uninst -ArgumentList '/S _?=C:\Program Files\Planet Port' -Wait
+          Start-Sleep -Seconds 5
+          if (Test-Path 'C:\Program Files\planet-port\planet-portd.exe') { throw "daemon binaries should be removed" }
+          $svc = Get-Service planetportd -ErrorAction SilentlyContinue
+          if ($svc -and $svc.Status -eq 'Running') { throw "service still running after uninstall" }
+          if (-not (Test-Path 'C:\ProgramData\planet-port')) { throw "data dir should be kept" }
+
+      # deb:非交互前端取 debconf 默认(移除);再装一次预置标志文件验证保留出口。
+      # 数据目录由 daemon 首次运行创建
+      - name: Smoke (deb)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          DEB="$(ls target/release/bundle/deb/planet-port_*_amd64.deb)"
+          sudo -E apt-get install -y "$DEB"
+          planet-port service status
+          sudo -E apt-get install -y --reinstall "$DEB"
+          planet-port service status
+          sudo -E apt-get remove -y planet-port
+          if systemctl is-active --quiet planet-portd; then echo "service still active after remove"; exit 1; fi
+          test -d /var/lib/planet-portd
+          sudo -E apt-get install -y "$DEB"
+          sudo mkdir -p /etc/planet-port && sudo touch /etc/planet-port/keep-on-uninstall
+          sudo -E apt-get remove -y planet-port
+          systemctl is-active --quiet planet-portd
+          test ! -e /etc/planet-port/keep-on-uninstall
+          sudo planet-port uninstall
+
+      # rpm 目标为提供 webkit2gtk-4.1 的发行版(EL8/9 官方源只有 4.0);容器无 systemd,
+      # %post 的 daemon 安装会警告退出 0,此处验证的是包能装、脚本不把事务搞挂、%preun 卸载路径
+      - name: Smoke (rpm, fedora container)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/target/release/bundle/rpm:/rpm:ro" fedora:41 bash -euxc '
+            dnf install -y /rpm/planet-port-*.rpm
+            rpm -q planet-port
+            rpm -e planet-port
+            rpm -q planet-port || true'
