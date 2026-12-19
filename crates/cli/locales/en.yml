@@ -90,6 +90,7 @@
   cli.install.upgrade: upgrade to
   cli.install.downgrade: downgrade to
   cli.install.aborted: cancelled
+  cli.install.skipped: "installed %{old} is newer than %{new}; skipped (--no-downgrade)"
   cli.service.started: "Started (port %{port})"
   cli.service.startTimeout: "Start timed out (15s), log: %{log}"
   cli.service.stopTimeout: "Stop timed out (15s), process still finishing, log: %{log}"

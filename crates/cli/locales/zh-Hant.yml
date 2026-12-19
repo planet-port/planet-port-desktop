@@ -76,6 +76,7 @@
   cli.install.upgrade: 升級
   cli.install.downgrade: 降級
   cli.install.aborted: 已取消
+  cli.install.skipped: "已安裝 %{old} 比本次 %{new} 更新,跳過安裝(--no-downgrade)"
   cli.service.started: "已啟動(埠 %{port})"
   cli.service.startTimeout: "啟動超時(15s),日誌: %{log}"
   cli.service.stopTimeout: "停止超時(15s),進程仍在收尾,日誌: %{log}"

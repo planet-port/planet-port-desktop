@@ -21,15 +21,25 @@ use planet_port_api::endpoints;
 
 use super::service;
 
-pub fn run(yes: bool, json: bool) {
+pub fn run(yes: bool, json: bool, no_downgrade: bool) {
     service::require_root();
     // 0. 版本差异确认:与已装版本不同(升级/降级)时先问一声,同版本幂等
     //    重装不提示;-j 下确认会污染 stdout,必须显式 --yes(同 remove)。
-    //    方向按版本号数值比较得出,异常格式(非数字段)按升级措辞兜底
-    if let Some(old) = installed_version() {
-        let new = env!("CARGO_PKG_VERSION");
-        if old != new {
-            let direction = if version_lt(&old, new) { "upgrade" } else { "downgrade" };
+    //    --no-downgrade:已装版本更新时跳过——安装包钩子内嵌版本固定,
+    //    不该把用户经其它通道装的更新版打回去
+    match decide(installed_version().as_deref(), yes, no_downgrade) {
+        Decision::Skip { old, new } => {
+            service::progress(
+                json,
+                rust_i18n::t!("cli.install.skipped", old = old, new = new).to_string(),
+            );
+            service::json_done(
+                json,
+                serde_json::json!({ "result": "skipped", "installed": old, "embedded": new }),
+            );
+            return;
+        }
+        Decision::Confirm { old, new, direction } => {
             let action = match direction {
                 "upgrade" => rust_i18n::t!("cli.install.upgrade").to_string(),
                 _ => rust_i18n::t!("cli.install.downgrade").to_string(),
@@ -53,6 +63,7 @@ pub fn run(yes: bool, json: bool) {
                 }
             }
         }
+        Decision::Proceed => {}
     }
 
     // 1. 升级兜底:记录当前 running 的 planet(服务停止前取;daemon 不在线
@@ -116,6 +127,39 @@ pub fn run(yes: bool, json: bool) {
                 ),
             }
         }
+    }
+}
+
+/// 版本差异判定的结论
+#[derive(Debug, PartialEq)]
+enum Decision {
+    /// 无需确认直接装:未装 / 同版本 / 已 --yes
+    Proceed,
+    /// 需交互确认;direction 为 upgrade / downgrade(文案键后缀)
+    Confirm { old: String, new: String, direction: &'static str },
+    /// --no-downgrade 命中:已装版本更新,跳过落盘
+    Skip { old: String, new: String },
+}
+
+/// 已装版本 × 本次版本(CARGO_PKG_VERSION)× 开关 → 结论。
+/// 降级且 --no-downgrade 时无论 --yes 与否都跳过(不是"确认后降级"的场景)
+fn decide(installed: Option<&str>, yes: bool, no_downgrade: bool) -> Decision {
+    let new = env!("CARGO_PKG_VERSION");
+    let Some(old) = installed else { return Decision::Proceed };
+    if old == new {
+        return Decision::Proceed;
+    }
+    let downgrade = !version_lt(old, new);
+    if downgrade && no_downgrade {
+        return Decision::Skip { old: old.to_string(), new: new.to_string() };
+    }
+    if yes {
+        return Decision::Proceed;
+    }
+    Decision::Confirm {
+        old: old.to_string(),
+        new: new.to_string(),
+        direction: if downgrade { "downgrade" } else { "upgrade" },
     }
 }
 
@@ -234,5 +278,60 @@ fn err_str(e: &CliError) -> String {
         CliError::Usage(m) => m.clone(),
         CliError::Io(m) => m.clone(),
         CliError::Offline => "daemon offline".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 版本号取自 CARGO_PKG_VERSION,构造相对新旧
+    fn v() -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    #[test]
+    fn decide_fresh_install_proceeds_without_confirm() {
+        assert_eq!(decide(None, false, false), Decision::Proceed);
+    }
+
+    #[test]
+    fn decide_same_version_proceeds_without_confirm() {
+        assert_eq!(decide(Some(v()), false, false), Decision::Proceed);
+    }
+
+    #[test]
+    fn decide_upgrade_needs_confirm_unless_yes() {
+        assert_eq!(
+            decide(Some("0.0.1"), false, false),
+            Decision::Confirm { old: "0.0.1".into(), new: v().into(), direction: "upgrade" }
+        );
+        assert_eq!(decide(Some("0.0.1"), true, false), Decision::Proceed);
+    }
+
+    #[test]
+    fn decide_downgrade_needs_confirm_by_default() {
+        assert_eq!(
+            decide(Some("999.0.0"), false, false),
+            Decision::Confirm { old: "999.0.0".into(), new: v().into(), direction: "downgrade" }
+        );
+    }
+
+    #[test]
+    fn decide_downgrade_skips_with_no_downgrade_regardless_of_yes() {
+        for yes in [false, true] {
+            assert_eq!(
+                decide(Some("999.0.0"), yes, true),
+                Decision::Skip { old: "999.0.0".into(), new: v().into() }
+            );
+        }
+    }
+
+    #[test]
+    fn decide_no_downgrade_does_not_affect_upgrade() {
+        assert_eq!(
+            decide(Some("0.0.1"), false, true),
+            Decision::Confirm { old: "0.0.1".into(), new: v().into(), direction: "upgrade" }
+        );
     }
 }

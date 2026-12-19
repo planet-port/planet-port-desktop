@@ -146,6 +146,10 @@ enum Command {
         /// 跳过版本差异确认(脚本用;与已装版本相同时本就不提示)
         #[arg(long)]
         yes: bool,
+        /// 已装版本比本次新时跳过安装,退出码 0(-j 回 {"result":"skipped"});
+        /// 安装包钩子用,防止把经其它通道装的更新版打回
+        #[arg(long)]
+        no_downgrade: bool,
     },
     /// 卸载工具自身:停服务、删二进制与 PATH 入口(数据目录保留,--clear-data 一并清除,需 root)
     Uninstall {
@@ -223,8 +227,8 @@ fn main() {
     // service / install / uninstall 子命令不经 REST client(全新机器上无 token 也须能安装)
     let result = match &cli.command {
         Command::Service { cmd } => cmd::service::run((*cmd).clone(), json),
-        Command::Install { yes } => {
-            cmd::install::run(*yes, json);
+        Command::Install { yes, no_downgrade } => {
+            cmd::install::run(*yes, json, *no_downgrade);
             Ok(())
         }
         Command::Uninstall { clear_data } => {

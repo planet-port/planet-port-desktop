@@ -175,7 +175,7 @@ zerotier-one 并存时,导入官方身份可让两套客户端共用同一节点
 
 | 命令 | 说明 |
 |---|---|
-| `install [--yes]` | 需 root:一键自安装(在线/离线共用)。把 CLI 同目录的二进制套装(planet-port + planet-portd)拷到系统落点并完成 `service install`——macOS:`/Library/Application Support/planet-portd/bin/` + `/usr/local/bin/planet-port` 软链 + plist;Linux:直接落 `/usr/local/bin/planet-port{,d}`(无软链层)+ systemd unit;**幂等**,同版本重装不提示;版本不同(升降级)时先确认(同 remove,拒绝退出码 130),`--yes` 跳过,`-j` 下必须配 `--yes`;升级场景自动记录 running planet 并在装完后拉回(旧版 daemon 升级时 SIGTERM 落 stopped 的兜底,新版幂等);`-j` 回执同 service install |
+| `install [--yes] [--no-downgrade]` | 需 root:一键自安装(在线/离线共用)。把 CLI 同目录的二进制套装(planet-port + planet-portd)拷到系统落点并完成 `service install`——macOS:`/Library/Application Support/planet-portd/bin/` + `/usr/local/bin/planet-port` 软链 + plist;Linux:直接落 `/usr/local/bin/planet-port{,d}`(无软链层)+ systemd unit;**幂等**,同版本重装不提示;版本不同(升降级)时先确认(同 remove,拒绝退出码 130),`--yes` 跳过,`-j` 下必须配 `--yes`;升级场景自动记录 running planet 并在装完后拉回(旧版 daemon 升级时 SIGTERM 落 stopped 的兜底,新版幂等);`-j` 回执同 service install;`--no-downgrade`:已装版本比本次新时跳过落盘,退出码 0,`-j` 回 `{"result":"skipped","installed":…,"embedded":…}`、文本模式 stdout 一行说明——GUI 安装包钩子用,内嵌版本固定,不把经 brew/apt 等通道装的更新版打回;不影响升级与同版本重装 |
 
 在线安装(`curl … install.sh | sudo bash`)与离线安装(解压发布包后 `sudo ./planet-port install`)最终都走本命令,详见 [docs/install.md](docs/install.md) 。
 
