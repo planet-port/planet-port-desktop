@@ -67,6 +67,8 @@ describe('BootInstallGate', () => {
     expect(screen.queryByTestId('boot-install-confirm')).not.toBeInTheDocument();
     expect(screen.getByTestId('boot-install-waiting')).toBeInTheDocument();
     expect(startInstallMock).toHaveBeenCalledTimes(1);
+    // 引导门是首次安装,必须带防降级限制
+    expect(startInstallMock).toHaveBeenCalledWith(false);
   });
 
   it('点「暂不安装」只回调 onFinished,不启动安装', async () => {

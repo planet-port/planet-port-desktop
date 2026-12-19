@@ -85,6 +85,8 @@ describe('ReinstallDialog', () => {
     expect(screen.getByTestId('reinstall-waiting')).toBeInTheDocument();
     expect(screen.getByText('正在安装，请留意系统提权弹窗…')).toBeInTheDocument();
     expect(startInstallMock).toHaveBeenCalledTimes(1);
+    // 手动重装是用户显式覆盖动作,允许把已装更新版 daemon 覆盖为内嵌版本
+    expect(startInstallMock).toHaveBeenCalledWith(true);
   });
 
   it('install-done → 成功态,onDone 即时回调,1.5s 后自动 onClose', async () => {

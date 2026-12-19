@@ -20,8 +20,9 @@ export const api = {
   /// 内嵌安装资源清单:null = 无内嵌资源,前端退回手动引导
   embeddedManifest: () => cmd<EmbeddedManifest | null>('embedded_manifest'),
   /// 启动提权安装:Ok 仅代表流程已启动,结果走 install-done/failed 事件;
-  /// 提权前失败(缺资源/拷贝 staging)走 rejection,前端须 catch 转 failed 态
-  startInstall: () => cmd<void>('start_install'),
+  /// 提权前失败(缺资源/拷贝 staging)走 rejection,前端须 catch 转 failed 态。
+  /// allowDowngrade=false 供引导门防降级,true 供手动重装保留覆盖语义
+  startInstall: (allowDowngrade: boolean) => cmd<void>('start_install', { allowDowngrade }),
   status: () => cmd<{ planets: PlanetStatus[] }>('get_status'),
   planets: () => cmd<{ planets: PlanetStatus[] }>('get_planets'),
   addPlanet: (source: string, name?: string, icon?: string, color?: string) =>

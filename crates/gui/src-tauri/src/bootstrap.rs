@@ -132,17 +132,29 @@ const WAIT_ONLINE_SECS: u64 = 15;
 /// 安装 in-flight 位:同一时刻只允许一路提权安装(防双击/多窗口并发弹 UAC/密码框)
 static INSTALL_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// 安装参数向量:是否允许降级决定 `--no-downgrade` 的去留。
+/// 引导门(BootInstallGate,daemon 未装的首次安装)传 false,防已装更旧版本被意外
+/// 回退之外的场景误降级;ReinstallDialog 是用户显式选择的「用内嵌版本覆盖安装」,
+/// 传 true 保留覆盖语义 —— 已装比内嵌新时仍按用户意志覆盖,而非静默 skip 却报成功
+fn install_args(allow_downgrade: bool) -> Vec<&'static str> {
+    if allow_downgrade {
+        vec!["install", "--yes", "--json"]
+    } else {
+        vec!["install", "--yes", "--no-downgrade", "--json"]
+    }
+}
+
 /// tauri command:释放内嵌资源到 staging 并提权执行 `planet-port install`。
 /// 成败不经返回值:提权子进程耗时由用户驱动,invoke 立即返回 Ok(()) 仅表示流程已启动,
 /// 结果走 install-done / install-failed(String) 事件,中间态走 install-progress(String)
 #[tauri::command]
-pub fn start_install(app: tauri::AppHandle) -> Result<(), String> {
+pub fn start_install(app: tauri::AppHandle, allow_downgrade: bool) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     // 原子 swap 抢占占位:并发触发直接拒绝(前端已有按钮禁用作主防线,此处为纵深防御)
     if INSTALL_IN_FLIGHT.swap(true, Ordering::SeqCst) {
         return Err("install already in progress".to_string());
     }
-    let started = stage_and_spawn(&app);
+    let started = stage_and_spawn(&app, allow_downgrade);
     // 启动期失败(缺资源/拷贝 staging)不会产生后台线程,占位须就地释放
     if started.is_err() {
         INSTALL_IN_FLIGHT.store(false, Ordering::SeqCst);
@@ -151,7 +163,7 @@ pub fn start_install(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 /// 清旧 staging → 拷贝内嵌资源 → 起后台线程提权安装;Ok 仅代表流程已启动
-fn stage_and_spawn(app: &tauri::AppHandle) -> Result<(), String> {
+fn stage_and_spawn(app: &tauri::AppHandle, allow_downgrade: bool) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     use tauri::Emitter;
     let dir = resource_dir(app).ok_or("embedded resources missing")?;
@@ -164,7 +176,7 @@ fn stage_and_spawn(app: &tauri::AppHandle) -> Result<(), String> {
     std::thread::spawn(move || {
         // 先宣告进入提权阶段:mac 密码框/Windows UAC 可能长时间挂起,前端须即刻切安装态
         let _ = app.emit("install-progress", "elevating");
-        let ok = spawn_elevated_wait(&cli, &["install", "--yes", "--no-downgrade", "--json"]);
+        let ok = spawn_elevated_wait(&cli, &install_args(allow_downgrade));
         let _ = app.emit("install-progress", "waiting-daemon");
         let online = wait_port(WAIT_ONLINE_SECS);
         if ok && online {
@@ -208,7 +220,7 @@ fn spawn_elevated_wait(cli: &std::path::Path, args: &[&str]) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
     let verb = to_wide("runas");
     let file = to_wide(&cli.to_string_lossy());
-    // 参数均为固定字面量("install --yes --no-downgrade --json"),无需二次引号
+    // 参数均为固定字面量(见 install_args),无需二次引号
     let params = to_wide(&args.join(" "));
     let ret = unsafe {
         ShellExecuteW(
@@ -268,6 +280,18 @@ mod tests {
     #[test]
     fn parse_manifest_returns_none_on_garbage() {
         assert_eq!(parse_manifest("not json"), None);
+    }
+
+    /// 引导门(首次安装)传 false:必须带 --no-downgrade,防任何路径把已装版本打回旧版
+    #[test]
+    fn install_args_blocks_downgrade_by_default() {
+        assert_eq!(install_args(false), vec!["install", "--yes", "--no-downgrade", "--json"]);
+    }
+
+    /// 手动重装(用户显式覆盖)传 true:不带 --no-downgrade,已装比内嵌新时仍覆盖
+    #[test]
+    fn install_args_allows_downgrade_on_explicit_reinstall() {
+        assert_eq!(install_args(true), vec!["install", "--yes", "--json"]);
     }
 
     /// mac staging 落 ~/Library/Application Support/…(含空格),提权脚本必须引住路径,

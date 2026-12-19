@@ -41,7 +41,7 @@ export default function BootInstallGate({
     setReason('');
     setPhase('waiting');
     armTimeout();
-    api.startInstall().catch((e: unknown) => {
+    api.startInstall(false).catch((e: unknown) => {
       const msg = String(e);
       // 后端已有安装在跑:保持等待,结果仍走事件回报
       if (msg.includes('already in progress')) return;
