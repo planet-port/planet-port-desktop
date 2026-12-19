@@ -90,6 +90,34 @@ sudo PLANET_PORT_TARBALL=./planet-port-x86_64-unknown-linux-gnu.tar.xz ./install
 
 与在线安装等价,仅"下载"一步替换为本地包。
 
+## GUI 安装包(独立安装包)
+
+GUI 安装包自带 daemon 与 CLI,安装阶段就装好后台服务,首启即在线;重跑安装包幂等,
+不会产生重复项,也不会把已装的更新版 daemon 打回旧版(CLI `install --no-downgrade`)。
+安装钩子失败不会让安装失败——GUI 照常装上,首次启动时按引导安装。
+
+| 系统 | 安装包 | daemon 安装时机 | 卸载 GUI 时 |
+|---|---|---|---|
+| macOS | `.dmg`(拖放进 /Applications) | 首次启动时引导(一屏说明,确认后授权) | daemon 保留,`sudo planet-port uninstall` 卸 |
+| macOS | `.pkg` | installer 的 postinstall(需管理员密码一次) | 同上(pkg 无卸载器,app 拖进废纸篓) |
+| Windows | `-setup.exe`(NSIS) | 安装器的安装钩子(安装器本身要管理员) | 卸载器确认框,默认一并移除服务,数据目录保留 |
+| Ubuntu / Debian 系 | `.deb` | `apt install` 的 postinst | 默认一并移除(终端 `apt remove` 会询问),数据目录保留 |
+| Fedora 等提供 webkit2gtk-4.1 的发行版 | `.rpm` | `dnf install` 的 %post | 固定一并移除;要保留见下 |
+
+**保留 daemon 地卸载 GUI**
+
+- Windows:卸载器确认框选「否」。
+- deb:终端 `apt remove` 时按提示选否;非交互环境(`DEBIAN_FRONTEND=noninteractive`、软件中心)取默认=移除。
+- deb / rpm 通用:卸载前 `sudo mkdir -p /etc/planet-port && sudo touch /etc/planet-port/keep-on-uninstall`,
+  钩子读到标志文件即保留 daemon 且删除标志(一次性)。
+
+**rpm 支持面**:Tauri 2 依赖 webkit2gtk-4.1,RHEL / Rocky 8/9 官方源只有 4.0,
+GUI rpm 不支持这两个系统(CLI / daemon 的 rpm 不受影响);Fedora、openSUSE 等可用。
+rpm 在 ubuntu-22.04 构建,glibc ≥ 2.35。
+
+**已装更新版 daemon 的机器**:安装包不会降级它(`install --no-downgrade` 跳过),
+GUI 首页状态栏会点亮「可升级」角标属正常——那指的是内嵌版本比已装旧。
+
 ## Windows 安装(x86_64)
 
 支持 Windows 10+(纸面,按支持面收敛),实测基线为 Windows 11
@@ -254,7 +282,7 @@ journalctl -u planet-portd   # Linux 下查日志
 
 ## 附:安装程序(.pkg)说明
 
-当前阶段**只做在线 / 离线两条安装路径**,不做 .pkg。技术上可行(payload 即
-现有 tarball + postinstall 调 `planet-port install`),待面向普通用户分发时
-再评估;届时需同步解决 Developer ID 签名 + 公证,否则 Gatekeeper 会拦截
-首次运行。
+macOS 提供两种安装方式,payload 是同一个 `.app`:`.dmg` 拖放,首次启动引导装
+daemon;`.pkg` 由 `pkgbuild` 打包,postinstall 以 root 跑内嵌 `planet-port install`,
+装完服务已就位。两者都未做 Developer ID 签名与公证,Gatekeeper 提示见 README。
+pkg 无卸载器(macOS 惯例):app 拖进废纸篓,daemon 用 `sudo planet-port uninstall`。

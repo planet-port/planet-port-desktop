@@ -14,9 +14,9 @@
 
 ✅ 可用 · 📐 规划中
 
-CLI 与 GUI 都是 `planet-portd` daemon 的薄客户端；GUI 基于 Tauri 2（托盘常驻），桌面安装包随 tag 发布：macOS dmg（Apple Silicon / Intel）、Windows NSIS、Linux AppImage。daemon + CLI 已覆盖全部功能，GUI 不开、隧道照跑。
+CLI 与 GUI 都是 `planet-portd` daemon 的薄客户端；GUI 基于 Tauri 2（托盘常驻），桌面安装包随 tag 发布：macOS dmg / pkg（Apple Silicon / Intel）、Windows NSIS 安装器、Linux deb / rpm。安装包自带 daemon 与 CLI，pkg / NSIS / deb / rpm 在安装阶段即装好后台服务，dmg 为拖放安装、首次启动时引导安装；重跑安装包幂等，也不会把已装的更新版 daemon 打回旧版。GUI 不开、隧道照跑。
 
-> **macOS 安装提示**：dmg 尚未做 Developer ID 签名与公证，macOS 15+ 对下载来的未签名应用会提示"已损坏，无法打开"。执行以下命令解除 Gatekeeper 隔离后即可正常打开：
+> **macOS 安装提示**：dmg / pkg 尚未做 Developer ID 签名与公证，pkg 首次安装 installer 会提示未识别开发者（右键 → 打开，或系统设置 → 隐私与安全性 → 仍要打开）；macOS 15+ 对下载来的未签名应用会提示"已损坏，无法打开"。执行以下命令解除 Gatekeeper 隔离后即可正常打开：
 >
 > ```bash
 > sudo xattr -rd com.apple.quarantine "/Applications/Planet Port.app"
@@ -36,7 +36,7 @@ CLI 与 GUI 都是 `planet-portd` daemon 的薄客户端；GUI 基于 Tauri 2（
 | Rocky Linux 9 等 RHEL 系 | tar.xz + 安装脚本 | ✅ 安装级可用（Rocky 9 容器实测：安装、systemd 服务、启停与恢复全通过；SELinux enforcing 未测不在承诺内） | Rocky 8+ |
 | 其它（FreeBSD / Arch 等） | 待定 | 📐 待定 | 待定 |
 
-> 最低版本说明：Linux 系在 manylinux_2_28 容器内构建（glibc ≥ 2.28，覆盖 RHEL/Rocky 8+、Ubuntu 20.04+、Debian 11+ 等主流发行版）；macOS 12+ 为设计目标，当前仅在 macOS 26（Apple Silicon）实测；Windows 10+ 为纸面下限（按支持面收敛），当前仅在 Windows 11 实测。桌面 GUI 安装包中，Linux AppImage 在 ubuntu-22.04 构建，要求 glibc ≥ 2.35，与 CLI 的 manylinux 2.28 基线不同；macOS dmg 分 Apple Silicon / Intel 两包。
+> 最低版本说明：Linux 系在 manylinux_2_28 容器内构建（glibc ≥ 2.28，覆盖 RHEL/Rocky 8+、Ubuntu 20.04+、Debian 11+ 等主流发行版）；macOS 12+ 为设计目标，当前仅在 macOS 26（Apple Silicon）实测；Windows 10+ 为纸面下限（按支持面收敛），当前仅在 Windows 11 实测。桌面 GUI 安装包：Linux deb / rpm 在 ubuntu-22.04 构建，要求 glibc ≥ 2.35（与 CLI 的 manylinux 2.28 基线不同）；rpm 依赖 webkit2gtk-4.1，RHEL / Rocky 8/9 官方源只有 4.0，GUI rpm 不支持这两个系统（Fedora 等可用）；macOS dmg / pkg 分 Apple Silicon / Intel 两包。详见 [docs/install.md](docs/install.md) 的「GUI 安装包」。
 
 ## 特色
 
