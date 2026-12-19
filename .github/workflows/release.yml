@@ -389,7 +389,7 @@ jobs:
           else
             SEL='([.[] | select(.prerelease == false)][0])'; ALLOW=false
           fi
-          # 并发发版顺序保障(与 build-gui-portable.sh await_latest_release 同源):
+          # 并发发版顺序保障(与 build-gui-installer.sh await_latest_release 同源):
           # daemon 与 cli 同批推 tag 时,git 侧最新 daemon tag 比 Release 新即有
           # 发版在途,轮询等 Release 落地再注套装(上限 30 分钟,超时红构建,
           # 不静默注上一版 daemon)
