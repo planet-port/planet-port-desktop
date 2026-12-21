@@ -88,14 +88,16 @@ jobs:
           if (-not (Test-Path 'C:\ProgramData\planet-port')) { throw "data dir should be kept" }
 
       # deb:非交互前端取 debconf 默认(移除);再装一次预置标志文件验证保留出口。
-      # 数据目录由 daemon 首次运行创建
+      # 数据目录由 daemon 首次运行创建。
+      # 包文件名由 bundler 用 productName 原样拼接(含空格,未做 kebab 化):"Planet Port_<ver>_amd64.deb";
+      # 包内名称才是 kebab 化的 planet-port(apt remove / rpm -q 用它)
       - name: Smoke (deb)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
-          DEB="$(ls target/release/bundle/deb/planet-port_*_amd64.deb)"
+          DEB="$(ls target/release/bundle/deb/Planet\ Port_*_amd64.deb)"
           sudo -E apt-get install -y "$DEB"
           planet-port service status
           sudo -E apt-get install -y --reinstall "$DEB"
@@ -111,14 +113,15 @@ jobs:
           sudo planet-port uninstall
 
       # rpm 目标为提供 webkit2gtk-4.1 的发行版(EL8/9 官方源只有 4.0);容器无 systemd,
-      # %post 的 daemon 安装会警告退出 0,此处验证的是包能装、脚本不把事务搞挂、%preun 卸载路径
+      # %post 的 daemon 安装会警告退出 0,此处验证的是包能装(Requires 能被仓库满足)、
+      # 脚本不把事务搞挂、%preun 卸载路径。rpm 文件名同为 productName 原样:"Planet Port-<ver>-1.x86_64.rpm"
       - name: Smoke (rpm, fedora container)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD/target/release/bundle/rpm:/rpm:ro" fedora:41 bash -euxc '
-            dnf install -y /rpm/planet-port-*.rpm
+            dnf install -y "/rpm/Planet Port-"*.rpm
             rpm -q planet-port
             rpm -e planet-port
             rpm -q planet-port || true'

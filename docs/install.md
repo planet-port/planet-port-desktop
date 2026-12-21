@@ -112,7 +112,9 @@ GUI 安装包自带 daemon 与 CLI,安装阶段就装好后台服务,首启即�
   钩子读到标志文件即保留 daemon 且删除标志(一次性)。
 
 **rpm 支持面**:Tauri 2 依赖 webkit2gtk-4.1,RHEL / Rocky 8/9 官方源只有 4.0,
-GUI rpm 不支持这两个系统(CLI / daemon 的 rpm 不受影响);Fedora、openSUSE 等可用。
+GUI rpm 不支持这两个系统(CLI / daemon 的 rpm 不受影响);rpm 已声明对 webkit2gtk4.1 等
+运行库的依赖,在这两个系统上 `dnf install` 会因依赖无法满足而直接拒绝,不会装出启动不了的 GUI。
+Fedora、openSUSE 等可用,所需的运行库(WebKitGTK 4.1、GTK 3、应用指示器库)由包管理器自动拉取。
 rpm 在 ubuntu-22.04 构建,glibc ≥ 2.35。
 
 **已装更新版 daemon 的机器**:安装包不会降级它(`install --no-downgrade` 跳过),

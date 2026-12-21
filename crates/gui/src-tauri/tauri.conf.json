@@ -52,13 +52,25 @@
     },
     "linux": {
       "deb": {
-        "depends": ["debconf"],
+        "depends": [
+          "debconf",
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libayatana-appindicator3-1",
+          "glib-networking"
+        ],
         "files": { "/usr/share/debconf/templates/planet-port": "packaging/deb/templates" },
         "postInstallScript": "packaging/deb/postinst",
         "preRemoveScript": "packaging/deb/prerm",
         "postRemoveScript": "packaging/deb/postrm"
       },
       "rpm": {
+        "depends": [
+          "webkit2gtk4.1",
+          "gtk3",
+          "libayatana-appindicator-gtk3",
+          "glib-networking"
+        ],
         "postInstallScript": "packaging/rpm/post",
         "preRemoveScript": "packaging/rpm/preun"
       }
