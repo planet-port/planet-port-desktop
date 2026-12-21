@@ -36,7 +36,7 @@ const selectTriggerClasses = cn(
   // 聚焦换基线口径 1px 主色 outline(原件 ring 归零)
   'focus-visible:ring-0 focus-visible:shadow-none focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1',
   // 原件右侧 ChevronDown 译为基线 .chev:14px faint、转正为右向
-  '[&>svg:last-child]:size-3.5 [&>svg:last-child]:opacity-100 [&>svg:last-child]:text-[var(--faint)] [&>svg:last-child]:-rotate-90',
+  '[&>svg:last-child]:size-3.5 [&>svg:last-child]:opacity-100 [&>svg:last-child]:text-faint [&>svg:last-child]:-rotate-90',
 );
 
 const selectContentClasses = cn(
@@ -46,9 +46,9 @@ const selectContentClasses = cn(
 
 const selectItemClasses = cn(
   // 勾选行:13px 字 + 6px 8px 内边距(pr-8 让位右侧指示符,px-2 后置覆盖原件 pl/pr)
-  'px-2 py-1.5 pr-8 rounded-[6px] text-[13px] text-[var(--text)] cursor-pointer',
+  'px-2 py-1.5 pr-8 rounded-[6px] text-[13px] text-foreground cursor-pointer',
   // 当前项 ✓ primary(基线 .check:primary + 600 字重,图标取 currentColor)
-  '[&_[data-slot=select-item-indicator]]:text-[var(--primary)]',
+  '[&_[data-slot=select-item-indicator]]:text-primary',
 );
 
 export function SelectTrigger({ className, ...props }: ComponentProps<typeof SelectTriggerPrimitive>) {

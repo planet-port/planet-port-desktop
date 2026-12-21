@@ -11,6 +11,7 @@ import PlanetIconView from '../components/PlanetIconView';
 import PlanetSettingsDialog from '../components/PlanetSettingsDialog';
 import QueryError from '../components/QueryError';
 import { Button } from '../components/ui-x/Button';
+import { Lamp } from '../components/ui-x/Lamp';
 import { useToast } from '../components/Toaster';
 
 /// 单页首页:行星分组头(状态/传输/计数) + 网络卡片网格(方案C卡片,泊位灯)。
@@ -19,9 +20,8 @@ import { useToast } from '../components/Toaster';
 /// 断开区自动恢复配置),彻底删除走详情抽屉。
 /// daemon 离线时页面常驻,行星/网络控制组件整组禁用(online=false),列表
 /// 数据来自 react-query 缓存仍可见。
-/// 旧 .page/.pgroup 系/.netcards/.netcard.add 规则对译:页面区 16/18px 留白自滚、
-/// 分组头 32px、网格 240px auto-fill、空卡虚线边 + 主色加号 + hover 主色描边
-/// 与 80% 透明 veil 底
+/// 页面区 16px 留白自滚、分组头 32px、网格 240px auto-fill gap 8、分组间距 20;
+/// 空卡虚线边 + 主色加号 + hover 主色描边与 80% 透明 veil 底
 export default function Home({ online = true, onAddNetwork }: { online?: boolean; onAddNetwork?: (planet?: string) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -75,7 +75,7 @@ export default function Home({ online = true, onAddNetwork }: { online?: boolean
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-[18px] py-4">
+    <div className="flex-1 overflow-y-auto p-4">
       {status.isError && !status.data ? (
         <QueryError error={status.error} />
       ) : planets.length === 0 ? (
@@ -88,21 +88,17 @@ export default function Home({ online = true, onAddNetwork }: { online?: boolean
             .filter(r => r.planet === p.id)
             .sort((a, b) => (a.name ?? a.nwid).localeCompare(b.name ?? b.nwid));
           return (
-            <section key={p.id} className={`mb-[18px] ${p.enabled ? '' : 'opacity-55'}`}>
-              <header className="mb-2.5 flex h-8 items-center gap-2.5 px-1.5">
-                <PlanetIconView icon={p.icon} color={p.color} name={p.name} id={p.id} size={22} className="rounded-[5px]" />
-                <span
-                  className={`inline-block h-1.5 w-1.5 flex-none rounded-[2px] ${
-                    p.status === 'running' ? 'bg-[var(--ok)]' : 'bg-[var(--off)]'
-                  }`}
-                />
+            <section key={p.id} className={`mb-5 ${p.enabled ? '' : 'opacity-50'}`}>
+              <header className="mb-2 flex h-8 items-center gap-2 px-3">
+                <PlanetIconView icon={p.icon} color={p.color} name={p.name} id={p.id} size={24} className="rounded-[6px]" />
+                <Lamp state={p.status === 'running' ? 'on' : 'off'} />
                 <span className="text-[13px] font-medium text-foreground" data-testid="home-planet-name">{p.name}</span>
-                <span className="whitespace-nowrap font-mono text-xs leading-none tracking-[0.1px] text-muted-foreground" data-testid="home-planet-status">
+                <span className="whitespace-nowrap font-mono text-xs leading-none text-muted-foreground" data-testid="home-planet-status">
                   {t(`planet.status.${p.status}`)}
                   {p.transport ? ` · ${t(`transport.tcp.${p.transport.tcp}`)}` : ''}
                 </span>
                 <span className="flex-[1_1_auto]" />
-                <span className="whitespace-nowrap font-mono text-xs leading-none tracking-[0.1px] text-muted-foreground">
+                <span className="whitespace-nowrap font-mono text-xs leading-none text-muted-foreground">
                   {t('home.netCount', { ok: mine.filter(r => r.status === 'OK').length, total: mine.length })}
                 </span>
                 <Button
@@ -111,14 +107,14 @@ export default function Home({ online = true, onAddNetwork }: { online?: boolean
                   disabled={!online}
                   onClick={() => setEditPlanet(p)}
                 >
-                  <Settings size={14} strokeWidth={1.6} aria-hidden="true" />
+                  <Settings size={16} strokeWidth={1.5} aria-hidden="true" />
                 </Button>
               </header>
               {/* 空分组文字提示默认不显示:无网络时添加卡即唯一内容,入口即引导 */}
               {false && mine.length === 0 && (
                 <div className="py-12 text-center text-xs text-muted-foreground">{t('home.noNetworks')}</div>
               )}
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2">
                 {mine.map(r => (
                   <NetworkCard
                     key={`${r.planet}/${r.nwid}`}
@@ -132,12 +128,12 @@ export default function Home({ online = true, onAddNetwork }: { online?: boolean
                 {/* 空卡 = 添加网络入口(禁用分组不显示:行星已停,加入无意义) */}
                 {p.enabled && (
                   <button
-                    className="flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-[var(--border-h)] bg-transparent px-3.5 py-3 font-medium text-muted-foreground transition-[border-color,background-color,color] duration-[120ms] ease-[ease] disabled:cursor-default disabled:opacity-70 enabled:hover:border-primary enabled:hover:bg-[color:color-mix(in_srgb,var(--veil)_80%,transparent)] enabled:hover:text-foreground"
+                    className="flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-input bg-transparent px-3 py-3 font-medium text-muted-foreground transition-[border-color,background-color,color] duration-[120ms] ease-snappy disabled:cursor-default disabled:opacity-70 enabled:hover:border-primary enabled:hover:bg-[color:color-mix(in_srgb,var(--veil)_80%,transparent)] enabled:hover:text-foreground"
                     data-testid="home-add-network"
                     disabled={!online}
                     onClick={() => onAddNetwork?.(p.id)}
                   >
-                    <Plus size={18} strokeWidth={2} aria-hidden="true" className="text-primary" />
+                    <Plus size={20} strokeWidth={1.5} aria-hidden="true" className="text-primary" />
                     <span>{t('home.addCard')}</span>
                   </button>
                 )}

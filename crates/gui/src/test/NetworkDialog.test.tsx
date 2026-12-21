@@ -119,7 +119,7 @@ describe('NetworkDialog 网络详情', () => {
 
   it('allowDefault 未锁定:开关可用且已开启,文案说明 off 仅跳默认路由', async () => {
     renderDialog();
-    expect(await screen.findByText(/关闭后仅默认路由不经过 ZeroTier,其余托管路由不受影响/)).toBeInTheDocument();
+    expect(await screen.findByText(/关闭后仅默认路由不经过 ZeroTier，其余托管路由不受影响/)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toBeEnabled();
     expect(screen.getByRole('switch', { name: '默认路由经 ZeroTier' })).toHaveAttribute('aria-checked', 'true');
   });
@@ -151,7 +151,7 @@ describe('NetworkDialog 网络详情', () => {
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('set_network', expect.objectContaining({
       body: { routesDisabled: [{ target: '192.168.0.0/24', via: null }] },
     })));
-    expect(screen.getByText('192.168.0.0/24')).toHaveClass('text-[var(--muted)]');
+    expect(screen.getByText('192.168.0.0/24')).toHaveClass('text-muted-foreground');
   });
 
   it('删除网络:确认后 remove_network', async () => {

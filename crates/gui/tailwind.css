@@ -13,13 +13,24 @@
   --color-popover: var(--panel);
   --color-popover-foreground: var(--text);
   --color-primary: var(--primary);
-  --color-primary-foreground: var(--bg);
+  --color-primary-foreground: var(--btn-primary-fg);
   --color-secondary: var(--panel-2);
   --color-secondary-foreground: var(--text);
   --color-muted: var(--panel-2);
   --color-muted-foreground: var(--muted);
   --color-accent: var(--panel-2);
   --color-accent-foreground: var(--text);
+  /* 抽屉上的设置卡面与其边、可点行 hover 面(styles.css 变量块为单一真源) */
+  --color-panel-3: var(--panel-3);
+  --color-border-2: var(--border-2);
+  --color-row-hover: var(--row-hover);
+  /* 文字三级角色的第三级(faint):仅 chevron/占位/页脚说明 */
+  --color-faint: var(--faint);
+  /* 泊位灯与状态色:ok/warn/off/lamp 只承载状态,不进 chrome */
+  --color-lamp: var(--lamp);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-off: var(--off);
   /* --danger 已存在于 styles.css 两主题变量块(亮 #d4494f / 暗 #f87171),直接映射 */
   --color-destructive: var(--danger);
   --color-border: var(--border);
@@ -28,4 +39,9 @@
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
   --radius-lg: calc(var(--radius) + 2px);
+}
+
+/* 全站唯一缓动曲线(styles.css --ease-snappy 同值,供 CSS 侧与 Tailwind 类共用) */
+@theme {
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
 }

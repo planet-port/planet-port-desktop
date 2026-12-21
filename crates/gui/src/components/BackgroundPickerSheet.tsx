@@ -5,6 +5,7 @@ import { api, asError } from '../api/client';
 import { backgroundUrl, getBackground, setBackground } from '../background';
 import { useToast } from './Toaster';
 import DrawerShell from './DrawerShell';
+import { Row } from './ui-x/Section';
 import { Button } from './ui-x/Button';
 
 /// 背景图选择弹层(iOS BackgroundImagePickerSheet 对位):预览当前背景,
@@ -52,7 +53,7 @@ export default function BackgroundPickerSheet({ onClose }: { onClose: () => void
   };
   return (
     <DrawerShell open={open} onClose={close} onClosed={onClose}>
-      <header className="flex items-center justify-between pr-[30px]">
+      <header className="flex items-center justify-between pr-8">
         <h3 className="m-0 text-sm font-medium">{t('settings.background')}</h3>
       </header>
         {url ? (
@@ -62,7 +63,7 @@ export default function BackgroundPickerSheet({ onClose }: { onClose: () => void
             alt={t('settings.background')}
           />
         ) : (
-          <div className="kv"><span>{t('common.notSet')}</span></div>
+          <Row label={t('common.notSet')} />
         )}
         <div className="mt-4 flex items-center justify-end gap-2">
           {getBackground() && (

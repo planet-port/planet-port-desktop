@@ -11,19 +11,20 @@ import DrawerShell from './DrawerShell';
 import QRShareSheet from './QRShareSheet';
 import { useToast } from './Toaster';
 import { Input } from './ui-x/Input';
+import { GroupTitle, Row, SectionCard, SectionFoot } from './ui-x/Section';
 import { Switch } from './ui-x/Switch';
 import { serversToSlots, slotsToServers, slotsValid, type DnsSlots } from '../dns';
 import { sortAddrsPreferV4 } from '../lib/addr';
 
-/// 基线 .link 对译(styles.css 已删,本组件与 PlanetSettingsDialog 独占):
-/// 卡内行内文字钮,负 margin 左撑 8px 对齐卡内 padding 缘,hover 抬 --panel 面底;
+/// 卡内行内文字钮(本组件与 PlanetSettingsDialog 独占):负 margin 左撑 8px 对齐卡内
+/// padding 缘,hover 抬可点行 hover 面;
 /// muted/禁用转 --muted 灰(基线 .link.muted/.link:disabled 同款)
 const linkCls =
-  '-mx-2 inline-flex min-h-7 w-fit cursor-pointer items-center rounded-[6px] border-none bg-transparent px-2 py-0.5 text-left transition-colors duration-[120ms] ease-[ease] focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-[var(--panel)] disabled:cursor-default disabled:text-[var(--muted)]';
-/// 基线 .danger-row 对译(styles.css 已删,同上):居中红字删除行,
+  '-mx-2 inline-flex min-h-7 w-fit cursor-pointer items-center rounded-[6px] border-none bg-transparent px-2 py-0.5 text-left transition-colors duration-[120ms] ease-snappy focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-row-hover disabled:cursor-default disabled:text-muted-foreground';
+/// 居中红字删除行:
 /// hover 淡红底(10% 混色)面反馈优先于下划线,禁用转 --off
 const dangerRowCls =
-  '-mx-2 cursor-pointer rounded-[6px] border-none bg-transparent px-2 py-1.5 text-center text-[13px] text-[var(--danger)] transition-colors duration-[120ms] ease-[ease] focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-[color:color-mix(in_srgb,var(--danger)_10%,transparent)] disabled:cursor-default disabled:text-[var(--off)]';
+  '-mx-2 cursor-pointer rounded-[6px] border-none bg-transparent px-2 py-1.5 text-center text-[13px] text-destructive transition-colors duration-[120ms] ease-snappy focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-[color:color-mix(in_srgb,var(--danger)_10%,transparent)] disabled:cursor-default disabled:text-off';
 
 /// 停用清单匹配键:target/via 全等即同一条(daemon DisabledRoute 同口径,
 /// 列表内同键重复行共享停用态)
@@ -186,62 +187,49 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
           内部持有 open,onClose 只翻 state 走退出动画,动画结束(onClosed)才回调
           父层清理 */}
       <DrawerShell open={open} onClose={close} onClosed={onClose} testId="network-detail">
-          <header className="flex items-center justify-between pr-[30px]">
+          <header className="flex items-center justify-between pr-8">
             <h3 className="m-0 text-sm font-medium truncate">{t('networks.detailTitle', { name: row.name ?? row.nwid })}</h3>
           </header>
-          <section className="detail-section">
-          <div className="kv">
-            <span>{t('networks.id')}</span>
-            <span className="kv-val">
-              <CopyableValue text={row.nwid} />
-              <button className="plain" aria-label={t('networks.qr')} title={t('networks.qr')} onClick={() => setShowQR(true)}><QrCode size={14} aria-hidden="true" /></button>
-            </span>
-          </div>
-          <div className="kv"><span>{t('networks.name')}</span><span className="mono">{row.name ?? '-'}</span></div>
-          <div className="kv">
-            <span>{t('networks.statusLabel')}</span>
-            <span className="mono">{t(`networks.statusMap.${row.status}`, { defaultValue: row.status })}</span>
-          </div>
-          <div className="kv"><span>{t('networks.type')}</span><span className="mono">{row.type}</span></div>
-          <div className="kv">
-            <span>{t('networks.mac')}</span>
+        <SectionCard>
+          <Row label={t('networks.id')}>
+            <CopyableValue text={row.nwid} />
+            <button className="plain" aria-label={t('networks.qr')} title={t('networks.qr')} onClick={() => setShowQR(true)}><QrCode size={16} strokeWidth={1.5} aria-hidden="true" /></button>
+          </Row>
+          <Row label={t('networks.name')} mono>{row.name ?? '-'}</Row>
+          <Row label={t('networks.statusLabel')} mono>{t(`networks.statusMap.${row.status}`, { defaultValue: row.status })}</Row>
+          <Row label={t('networks.type')} mono>{row.type}</Row>
+          <Row label={t('networks.mac')}>
             <CopyableValue text={formatMac(row.mac)} />
-          </div>
-          <div className="kv"><span>{t('networks.mtu')}</span><span className="mono">{row.mtu || '-'}</span></div>
-        </section>
-        <h4 className="group-title">{t('networks.addrs')}</h4>
-        <section className="detail-section">
+          </Row>
+          <Row label={t('networks.mtu')} mono>{row.mtu || '-'}</Row>
+        </SectionCard>
+        <GroupTitle>{t('networks.addrs')}</GroupTitle>
+        <SectionCard>
           {/* 接口行在地址行之前:设备面信息与数据面信息同组(卡片口径一致) */}
-          <div className="kv">
-            <span>{t('networks.iface')}</span>
-            <span className="mono">{row.interface ?? '-'}</span>
-          </div>
+          <Row label={t('networks.iface')} mono>{row.interface ?? '-'}</Row>
           {row.assignedAddrs.length === 0 ? (
-            <div className="kv"><span>{t('networks.addrLabel', { index: 1 })}</span><span className="mono">-</span></div>
+            <Row label={t('networks.addrLabel', { index: 1 })} mono>-</Row>
           ) : (
             sortAddrsPreferV4(row.assignedAddrs).map((a, i) => (
-              <div className="kv" key={a}>
-                <span>{t('networks.addrLabel', { index: i + 1 })}</span>
+              <Row label={t('networks.addrLabel', { index: i + 1 })} key={a}>
                 <CopyableValue text={a} />
-              </div>
+              </Row>
             ))
           )}
-        </section>
-        <h4 className="group-title">{t('networks.routes')}</h4>
-        <section className="detail-section">
+        </SectionCard>
+        <GroupTitle>{t('networks.routes')}</GroupTitle>
+        <SectionCard>
           {row.managedRoutes.length === 0 ? (
-            <div className="kv"><span>{t('networks.routeLabel', { index: 1 })}</span><span className="mono">-</span></div>
+            <Row label={t('networks.routeLabel', { index: 1 })} mono>-</Row>
           ) : (
             row.managedRoutes.map((r, i) => {
               // 本段网段锁定开启(daemon ownSubnet 判定):停用它即切断网络本段。
               // 历史遗留的停用态不反映在视觉上(daemon 生效面同样豁免)
               const off = !r.ownSubnet && disabledRoutes.has(routeKey(r));
               return (
-              <div className="kv" key={`${r.target}/${r.via ?? ''}/${i}`}>
-                <span>{t('networks.routeLabel', { index: i + 1 })}</span>
-                <span className="kv-val">
+                <Row label={t('networks.routeLabel', { index: i + 1 })} key={`${r.target}/${r.via ?? ''}/${i}`}>
                   <button
-                    className={`${linkCls} mono ${r.via && !off ? 'text-foreground' : 'text-[var(--muted)]'}`}
+                    className={`${linkCls} mono ${r.via && !off ? 'text-foreground' : 'text-muted-foreground'}`}
                     disabled={!r.via}
                     title={r.via ? t('networks.routeToggleHint') : t('networks.directRoute')}
                     onClick={() => toggleRoute(i, r.via)}
@@ -261,21 +249,20 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
                       aria-label={t('networks.routeDisableHint', { target: r.target })}
                     />
                   )}
-                </span>
-              </div>
+                </Row>
               );
             })
           )}
-        </section>
-        <h4 className="group-title">DNS</h4>
-        <section className="detail-section">
+        </SectionCard>
+        <GroupTitle>DNS</GroupTitle>
+        <SectionCard>
           <div className="seg">
             {(['none', 'network', 'custom'] as const).map(m => (
               <button key={m} className={dnsMode === m ? 'active' : ''} disabled={disconnected} onClick={() => setMode(m)}>{t(`dns.mode.${m}`)}</button>
             ))}
           </div>
           {dnsMode === 'custom' && (
-            <div className="dns-slots">
+            <div className="dns-slots px-2 py-1.5">
               {(['v4a', 'v4b', 'v6a', 'v6b'] as const).map(k => (
                 <Input key={k} className="mono" placeholder={t(`dns.${k}`)} value={slots[k]}
                   disabled={disconnected}
@@ -293,48 +280,45 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
               <span className="small">{t('networks.dnsPending')}</span>
             )
           )}
-          <p className="section-foot">{t('networks.dnsFooter')}</p>
-        </section>
-        <section className="detail-section">
-          <div className="kv">
-            <span>{t('join.allowManaged')}</span>
+          <SectionFoot>{t('networks.dnsFooter')}</SectionFoot>
+        </SectionCard>
+        <SectionCard>
+          <Row label={t('join.allowManaged')}>
             <Switch
               checked={allowManaged}
               onCheckedChange={toggleAllowManaged}
               disabled={disconnected}
               aria-label={t('join.allowManaged')}
             />
-          </div>
-          <p className="section-foot">{t('join.allowManagedOffFooter')}</p>
-          <div className="kv">
-            <span>{t('join.allowGlobal')}</span>
+          </Row>
+          <SectionFoot>{t('join.allowManagedOffFooter')}</SectionFoot>
+          <Row label={t('join.allowGlobal')}>
             <Switch
               checked={allowGlobal}
               onCheckedChange={toggleAllowGlobal}
               disabled={!allowManaged || disconnected}
               aria-label={t('join.allowGlobal')}
             />
-          </div>
-          <div className="kv">
-            <span>{t('join.allowDefault')}</span>
+          </Row>
+          <Row label={t('join.allowDefault')}>
             <Switch
               checked={allowDefault}
               onCheckedChange={toggleAllowDefault}
               disabled={!allowManaged || row.allowDefaultLocked || disconnected}
               aria-label={t('join.allowDefault')}
             />
-          </div>
-          <p className="section-foot">
+          </Row>
+          <SectionFoot>
             {disconnected
               ? t('networks.disconnectedHint')
               : row.allowDefaultLocked
                 ? t('networks.allowDefaultLocked')
                 : t('join.allowDefaultFooter')}
-          </p>
-        </section>
-        <section className="detail-section">
+          </SectionFoot>
+        </SectionCard>
+        <SectionCard>
           <button className={dangerRowCls} onClick={() => setConfirmDel(true)}>{t('networks.deleteNetwork')}</button>
-        </section>
+        </SectionCard>
       </DrawerShell>
       {/* QRShareSheet/确认框与详情弹层平级(均经 portal 挂 body):
           点二维码遮罩只收二维码,不冒泡关闭详情 */}

@@ -3,6 +3,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from 'react-i18next';
 import { Settings } from 'lucide-react';
+import { Lamp } from './components/ui-x/Lamp';
 import { api } from './api/client';
 import logo from './assets/icon-1024.png';
 import AddNetworkDrawer from './components/AddNetworkDrawer';
@@ -124,27 +125,23 @@ export default function App() {
           --bg 同底 + hairline 下边、mac 96px 灯位、动作钮透明底 hover 显面 */}
       <header
         className={cn(
-          'flex h-[52px] shrink-0 items-center justify-start gap-2.5 border-b border-[var(--border-soft)] bg-background pr-3.5 pl-5 text-muted-foreground',
+          'flex h-[52px] shrink-0 items-center justify-start gap-2 border-b border-[var(--border-soft)] bg-background pr-3 pl-5 text-muted-foreground',
           mac && 'pl-24',
         )}
         data-tauri-drag-region
       >
-        <img src={logo} alt="logo" className="h-[22px] w-[22px] flex-none rounded-[5px]" data-tauri-drag-region />
-        <span className="whitespace-nowrap text-[15px] font-semibold tracking-[0.2px] text-foreground" data-tauri-drag-region>
+        <img src={logo} alt="logo" className="size-6 flex-none rounded-[6px]" data-tauri-drag-region />
+        <span className="whitespace-nowrap text-base font-medium text-foreground" data-tauri-drag-region>
           Planet Port
         </span>
-        <span className="ml-4 h-4 w-px flex-none bg-[var(--border-h)]" data-tauri-drag-region aria-hidden="true" />
-        <span className="inline-flex items-center gap-[7px] text-xs text-muted-foreground" data-tauri-drag-region>
-          <span
-            className={`inline-block h-1.5 w-1.5 flex-none rounded-[2px] ${
-              online ? 'bg-[var(--ok)]' : 'bg-[var(--off)]'
-            }`}
-          />
+        <span className="ml-4 h-4 w-px flex-none bg-input" data-tauri-drag-region aria-hidden="true" />
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" data-tauri-drag-region>
+          <Lamp state={online ? 'on' : 'off'} />
           {online ? t('daemon.online') : t('daemon.offline')}
         </span>
         <span className="flex-[1_1_auto]" data-tauri-drag-region />
         <button
-          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-[6px] border-none bg-transparent px-2.5 text-[13px] text-muted-foreground transition-[background-color,color] duration-[120ms] ease-[ease] disabled:cursor-default disabled:opacity-70 enabled:hover:bg-card enabled:hover:text-foreground focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1"
+          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-[6px] border-none bg-transparent px-2.5 text-[13px] text-muted-foreground transition-[background-color,color] duration-[120ms] ease-snappy disabled:cursor-default disabled:opacity-70 enabled:hover:bg-card enabled:hover:text-foreground focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1"
           data-testid="topbar-add-planet"
           disabled={!online}
           onClick={() => setDrawer({ kind: 'addPlanet' })}
@@ -152,12 +149,12 @@ export default function App() {
           {t('home.addPlanet')}
         </button>
         <button
-          className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-[6px] border-none bg-transparent p-0 text-muted-foreground transition-[background-color,color] duration-[120ms] ease-[ease] enabled:hover:bg-card enabled:hover:text-foreground focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1"
+          className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-[6px] border-none bg-transparent p-0 text-muted-foreground transition-[background-color,color] duration-[120ms] ease-snappy enabled:hover:bg-card enabled:hover:text-foreground focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1"
           data-testid="topbar-settings"
           aria-label={t('settings.title')}
           onClick={() => setDrawer({ kind: 'settings' })}
         >
-          <Settings size={14} strokeWidth={1.6} aria-hidden="true" />
+          <Settings size={16} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </header>
       <main className="flex min-w-0 flex-1 flex-col">

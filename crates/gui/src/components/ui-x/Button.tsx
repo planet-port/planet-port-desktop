@@ -10,9 +10,11 @@ import { cn } from '@/lib/utils';
 ///   内边距 0 10px、gap 6px;icon 变体 28px 方、padding 0、14px 字;sm 仅
 ///   内边距收 0 8px(高度不变,基线 .btn.sm 不动 height)。
 /// 配色:default 透明底描边(--border 边 / --text 字),hover 边 --border-h +
-///   底 --panel-2(按下同 --panel-2);primary 主色实底白字,hover 换
-///   --primary-h(基线字色为字面 #fff,--color-primary-foreground 映射的是
-///   var(--bg),暗色主题会变深色字,与基线不符,故用 text-white);danger
+///   底 --panel-2(按下同 --panel-2);primary 实底走 --btn-primary-bg/fg(亮色
+///   =主题色+白字,暗色 =ramp off-white+深色字——主题色在暗色下与白字对比
+///   不足 4.5:1,且 off-white 主钮让主题色只留在开关/选中/焦点;基线字色为
+///   字面 #fff,--color-primary-foreground 映射的是 --bg,故不借 token),
+///   hover 换 --btn-primary-bg-h;danger
 ///   状态色字 + 45% 透明边(srgb color-mix arbitrary 复刻,Tailwind 透明度
 ///   修饰符按 oklab 混色与基线有色相偏差,不可用),hover 满边 + 12% 底;
 ///   active 主色字满边(hover 仍回落 --border-h 边,与基线 :hover 高特异性
@@ -38,7 +40,7 @@ const buttonVariants = cva(
   // --panel-2 底,各变体按需覆盖)+ 聚焦 outline + 禁用交互。hover 行为必须
   // 放基座:变体串不叠加 default 变体类,放 default 里会让其余变体失去 hover
   // 覆盖、漏出原件 hover:bg-primary/90
-  'inline-flex shrink-0 items-center justify-center gap-1.5 h-7 px-2.5 py-0 has-[>svg]:px-2.5 rounded-[6px] border border-border bg-transparent text-foreground text-xs leading-none font-normal whitespace-nowrap cursor-pointer transition-[color,border-color,background-color] duration-[120ms] ease-[ease] outline-none hover:border-input hover:bg-accent active:bg-accent focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 focus-visible:ring-0 focus-visible:border-border disabled:pointer-events-none disabled:cursor-default disabled:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=\'size-\'])]:size-auto',
+  'inline-flex shrink-0 items-center justify-center gap-1.5 h-7 px-2.5 py-0 has-[>svg]:px-2.5 rounded-[6px] border border-border bg-transparent text-foreground text-xs leading-none font-normal whitespace-nowrap cursor-pointer transition-[color,border-color,background-color] duration-[120ms] ease-snappy outline-none hover:border-input hover:bg-accent active:bg-accent focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 focus-visible:ring-0 focus-visible:border-border disabled:pointer-events-none disabled:cursor-default disabled:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=\'size-\'])]:size-auto',
   {
     variants: {
       // size 先声明:twMerge 后者胜,icon 变体的 px-0 需压过 sm 的 px-2
@@ -50,10 +52,10 @@ const buttonVariants = cva(
         // 禁用配色复位按基线级联只属于 default(.btn:disabled 在源序上先于
         // .btn.primary/.danger/.active,同特异性后者胜,即其余变体禁用保持原配色)
         default:
-          'disabled:text-[var(--off)] disabled:border-border disabled:bg-transparent',
+          'disabled:text-off disabled:border-border disabled:bg-transparent',
         primary:
-          // 主色实底白字,hover --primary-h(无映射 token,走 arbitrary var)
-          'bg-primary text-white border-primary hover:bg-[var(--primary-h)] hover:border-[var(--primary-h)] focus-visible:border-primary',
+          // 实底色/字色/hover 三值由主题变量给出(styles.css),组件不持色值
+          'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-bg-h)] hover:border-[var(--btn-primary-bg-h)] focus-visible:border-[var(--btn-primary-bg)]',
         danger:
           // srgb color-mix arbitrary 复刻基线 45%/12% 混色(不用 oklab 透明度修饰符)
           'text-destructive border-[color:color-mix(in_srgb,var(--danger)_45%,transparent)] hover:border-destructive hover:bg-[color:color-mix(in_srgb,var(--danger)_12%,transparent)] focus-visible:border-[color:color-mix(in_srgb,var(--danger)_45%,transparent)]',
@@ -62,7 +64,7 @@ const buttonVariants = cva(
           'text-primary border-primary focus-visible:border-primary',
         // icon 禁用落 --off:基线 .btn:disabled(139)对 icon 同样生效(icon 规则
         // 只动几何不动配色);边/底经基座 default 值与禁用复位天然一致,仅字色需补
-        icon: 'w-7 px-0 has-[>svg]:px-0 text-sm disabled:text-[var(--off)]',
+        icon: 'w-7 px-0 has-[>svg]:px-0 text-sm disabled:text-off',
       },
     },
     defaultVariants: {

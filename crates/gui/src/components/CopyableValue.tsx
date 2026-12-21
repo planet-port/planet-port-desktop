@@ -51,7 +51,7 @@ export default function CopyableValue({
           size={s}
           strokeWidth={2.5}
           aria-hidden="true"
-          className="shrink-0 text-[var(--ok)] transition-colors duration-[120ms] ease-[ease]"
+          className="shrink-0 text-ok transition-colors duration-[120ms] ease-snappy"
         />
       ) : (
         <Copy
@@ -59,8 +59,8 @@ export default function CopyableValue({
           strokeWidth={2}
           aria-hidden="true"
           className={cn(
-            'shrink-0 text-[var(--faint)] transition-colors duration-[120ms] ease-[ease]',
-            !isPlaceholder && 'group-hover:text-[var(--primary)]',
+            'shrink-0 text-faint transition-colors duration-[120ms] ease-snappy',
+            !isPlaceholder && 'group-hover:text-primary',
           )}
         />
       )}

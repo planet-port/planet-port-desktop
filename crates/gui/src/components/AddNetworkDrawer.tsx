@@ -12,27 +12,18 @@ import { Input } from './ui-x/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger } from './ui-x/Select';
 import { Switch } from './ui-x/Switch';
 import { Tabs, TabsList, TabsTrigger } from './ui-x/Tabs';
+import { GroupTitle, SectionCard, SectionFoot } from './ui-x/Section';
 
 const isHex16 = (s: string) => /^[0-9a-fA-F]{16}$/.test(s);
 
-/// .kv 语义类 Tailwind 对译(与报告速查表同口径):
-/// 卡片组 = --panel 底 + 1px --border 边 + 8px 圆角 + 2px 8px 内衬(暗色 #22252d/#2c3038);
-/// 行盒 = 负 margin + padding 补偿撑满卡内宽(文字起点卡内 16px,分隔线 ::before 缩进对齐);
-/// 可点行 hover 抬 --panel(可点信号);iOS 形态分隔线挂在后续行的 before 上。
-const sectionCard = 'flex flex-col rounded-md border border-[color:var(--border)] bg-[var(--panel)] dark:bg-[#22252d] dark:border-[#2c3038] px-2 py-0.5';
-/// 后续行(行盒同款几何 + 顶部 16px 缩进 hairline 分隔线)
-const rowDivider = 'relative before:absolute before:top-0 before:left-4 before:right-0 before:border-t before:border-[color:var(--border-soft)] before:content-[""]';
-/// 静态行(div)
-const kvRow = 'flex items-center justify-between gap-3 -mx-2 px-2 py-1.5 text-[13px]';
-/// 行内 label / 值区 / 弱化值(本文件值行由 ui-x/Select Trigger 承载可点形态)
-const kvLabel = 'shrink-0 text-[var(--text)]';
+/// 行内 label / 值区(本文件值行由 ui-x/Select Trigger 与 Input 承载,不走 Row)
+const kvLabel = 'shrink-0 text-foreground';
 const kvVal = 'inline-flex min-w-0 items-center justify-end gap-1.5';
-const smallText = 'text-xs text-[var(--muted)]';
-/// 卡外组标题 / 组尾说明(iOS Form 形态:负 margin 贴近卡片,净距 6px)
-const groupTitle = 'mt-0.5 -mb-1.5 mr-2 text-xs font-medium text-[var(--muted)]';
-const sectionFoot = 'mt-0.5 text-xs text-[var(--faint)]';
+const smallText = 'text-xs text-muted-foreground';
+const kvRow = 'flex items-center justify-between gap-3 -mx-2 px-2 py-1.5 text-[13px]';
 /// 校验错误行
-const fieldError = 'm-0 text-xs text-[var(--danger)]';
+const fieldError = 'm-0 px-2 py-1.5 text-xs text-destructive';
+
 /// Radix Select 空 value 非法:「默认行星」选项走哨兵值映射回 ''
 const DEFAULT_PLANET = '__default__';
 
@@ -90,10 +81,10 @@ export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPl
   return (
     <>
       <DrawerShell open={open} onClose={close} onClosed={onClose} testId="add-network-drawer">
-        <header className="flex items-center justify-between pr-[30px]">
+        <header className="flex items-center justify-between pr-8">
           <h3 className="m-0 text-sm font-medium">{t('join.title')}</h3>
         </header>
-        <section className={sectionCard}>
+        <SectionCard>
           {/* 行星选择(iOS picker 值行):label + 当前值 + ›,点开浮层勾选列表 */}
           <Select
             value={planet || DEFAULT_PLANET}
@@ -116,8 +107,8 @@ export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPl
               ))}
             </SelectContent>
           </Select>
-        </section>
-        <section className={sectionCard}>
+        </SectionCard>
+        <SectionCard>
           <div className={kvRow}>
             <span className={kvLabel}>{t('networks.id')}</span>
             {/* 扫码钮叠加输入框右端:pr 让位图标,绝对定位右对齐内嵌 */}
@@ -136,22 +127,22 @@ export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPl
                 title={t('join.scan')}
                 onClick={() => setShowScanner(true)}
               >
-                <QrCode size={14} aria-hidden="true" />
+                <QrCode size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </span>
           </div>
-          {nwid.trim() !== '' && !idValid && <p className={`${fieldError} ${rowDivider}`}>{t('join.idInvalid')}</p>}
-        </section>
-        <section className={sectionCard}>
+          {nwid.trim() !== '' && !idValid && <p className={fieldError}>{t('join.idInvalid')}</p>}
+        </SectionCard>
+        <SectionCard>
           <div className={kvRow}>
             <span className={kvLabel}>{t('join.allowDefault')}</span>
             {/* Radix 受控开关:点击即回调 onCheckedChange(boolean),无自管 onClick */}
             <Switch checked={allowDefault} onCheckedChange={setAllowDefault} />
           </div>
-          <p className={`${sectionFoot} ${rowDivider}`}>{t('join.allowDefaultFooter')}</p>
-        </section>
-        <h4 className={groupTitle}>DNS</h4>
-        <section className={sectionCard}>
+          <SectionFoot className="px-2">{t('join.allowDefaultFooter')}</SectionFoot>
+        </SectionCard>
+        <GroupTitle>DNS</GroupTitle>
+        <SectionCard>
           <Tabs value={dnsMode} onValueChange={setDnsMode}>
             <TabsList>
               {(['none', 'network', 'custom'] as const).map(m => (
@@ -160,16 +151,16 @@ export default function AddNetworkDrawer({ defaultPlanet, onClose }: { defaultPl
             </TabsList>
           </Tabs>
           {dnsMode === 'custom' && (
-            <div className={`flex flex-col gap-1.5 ${rowDivider}`}>
+            <div className="flex flex-col gap-1.5 px-2 py-1.5">
               {(['v4a', 'v4b', 'v6a', 'v6b'] as const).map(k => (
                 <Input key={k} className="font-mono" placeholder={t(`dns.${k}`)} value={slots[k]}
                   onChange={e => setSlots({ ...slots, [k]: e.target.value })} />
               ))}
-              {!dnsOk && <p className={fieldError}>{t('dns.invalid')}</p>}
+              {!dnsOk && <p className="m-0 text-xs text-destructive">{t('dns.invalid')}</p>}
             </div>
           )}
-        </section>
-        <Button variant="primary" block className="mt-2.5" disabled={!idValid || !dnsOk || join.isPending} onClick={() => join.mutate()}>
+        </SectionCard>
+        <Button variant="primary" block className="mt-2" disabled={!idValid || !dnsOk || join.isPending} onClick={() => join.mutate()}>
           {t('join.action')}
         </Button>
       </DrawerShell>

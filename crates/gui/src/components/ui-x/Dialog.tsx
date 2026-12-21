@@ -6,6 +6,7 @@ import {
   useState,
   type ComponentProps,
 } from 'react';
+import { X } from 'lucide-react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { DialogOverlay as OverlayPrimitive, DialogTitle as TitlePrimitive } from '../ui/dialog';
 import { cn } from '@/lib/utils';
@@ -75,11 +76,11 @@ export function useDialogPresence(open: boolean, onClosed?: () => void) {
 
 /// 面板基线(.dialog 对译,弹窗/警示弹窗两个封装共用);details 见文件头注释
 export const dialogSurfaceClasses =
-  'fixed top-1/2 left-1/2 z-40 flex max-h-[calc(100vh-80px)] w-[460px] max-w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-md border border-border bg-[var(--panel-2)] dark:bg-[var(--panel-2)] px-5 py-[18px] shadow-none outline-none transition-[opacity,scale] duration-[250ms] ease-[ease]';
+  'fixed top-1/2 left-1/2 z-40 flex max-h-[calc(100vh-80px)] w-[460px] max-w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-md border border-border bg-[var(--panel-2)] px-5 py-4 shadow-none outline-none transition-[opacity,scale] duration-[250ms] ease-snappy';
 
 /// 遮罩基线(.overlay 对译);原件 bg-black/50 z-50 经 twMerge 同组互斥消解
 export const dialogOverlayBaseClasses =
-  'z-40 bg-black/25 transition-opacity duration-[250ms] ease-[ease]';
+  'z-40 bg-black/25 transition-opacity duration-[250ms] ease-snappy';
 
 export function dialogOverlayClasses(entered: boolean) {
   return entered ? 'opacity-100' : 'pointer-events-none opacity-0';
@@ -176,9 +177,9 @@ export function DialogContent({
           <DialogPrimitive.Close
             data-slot="dialog-close"
             aria-label={closeLabel}
-            className="absolute top-2.5 right-2.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] border border-border bg-[var(--panel)] p-0 text-lg leading-none text-[var(--muted)] transition-colors duration-[120ms] ease-[ease] hover:border-input hover:bg-[var(--panel-2)] hover:text-foreground focus-visible:border-input focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1"
+            className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-[6px] border border-transparent bg-transparent p-0 text-muted-foreground transition-colors duration-[120ms] ease-snappy hover:bg-row-hover hover:text-foreground focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1"
           >
-            ×
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

@@ -11,21 +11,20 @@ import IconPicker from './IconPicker';
 import PeersDialog from './PeersDialog';
 import PlanetIconView from './PlanetIconView';
 import QRShareSheet from './QRShareSheet';
+import { GroupTitle, Row, SectionCard, SectionFoot } from './ui-x/Section';
 import { useToast } from './Toaster';
 import { animalFor, colorFor } from '../icons/planetIcon';
 import { planetPayloadContainer } from '../ztp/container';
 
-/// 基线 .link 对译(styles.css 已删,本组件与 NetworkDialog 独占):
-/// 卡内行内文字钮,负 margin 左撑 8px,hover 抬 --panel 面底
+/// 卡内行内文字钮(本组件与 NetworkDialog 独占):负 margin 左撑 8px,hover 抬可点行 hover 面
 const linkCls =
-  '-mx-2 inline-flex min-h-7 w-fit cursor-pointer items-center rounded-[6px] border-none bg-transparent px-2 py-0.5 text-left transition-colors duration-[120ms] ease-[ease] focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-[var(--panel)] disabled:cursor-default disabled:text-[var(--muted)]';
-/// 基线 .danger-row 对译(styles.css 已删,同上):居中红字删除行,hover 淡红底
+  '-mx-2 inline-flex min-h-7 w-fit cursor-pointer items-center rounded-[6px] border-none bg-transparent px-2 py-0.5 text-left transition-colors duration-[120ms] ease-snappy focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-row-hover disabled:cursor-default disabled:text-muted-foreground';
+/// 居中红字删除行,hover 淡红底
 const dangerRowCls =
-  '-mx-2 cursor-pointer rounded-[6px] border-none bg-transparent px-2 py-1.5 text-center text-[13px] text-[var(--danger)] transition-colors duration-[120ms] ease-[ease] focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-[color:color-mix(in_srgb,var(--danger)_10%,transparent)] disabled:cursor-default disabled:text-[var(--off)]';
-/// 基线 .inline-edit 对译(styles.css 已删,本组件独占):行内编辑(行星名称)
-/// 右对齐透明底,hover/focus 才显形
+  '-mx-2 cursor-pointer rounded-[6px] border-none bg-transparent px-2 py-1.5 text-center text-[13px] text-destructive transition-colors duration-[120ms] ease-snappy focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1 enabled:hover:bg-[color:color-mix(in_srgb,var(--danger)_10%,transparent)] disabled:cursor-default disabled:text-off';
+/// 行内编辑(行星名称):右对齐透明底,hover/focus 才显形
 const inlineEditCls =
-  'min-w-40 cursor-text rounded-[6px] border border-transparent bg-transparent px-1.5 py-[3px] text-right text-foreground enabled:hover:border-border focus:border-primary focus:outline-none disabled:cursor-default disabled:text-[var(--off)]';
+  'min-w-40 cursor-text rounded-[6px] border border-transparent bg-transparent px-1.5 py-0.5 text-right text-foreground enabled:hover:border-border focus:border-primary focus:outline-none disabled:cursor-default disabled:text-off';
 
 /// 文件大小 1000 进制(iOS 口径):B→KB→MB→GB→TB
 function locFileSize(n: number): string {
@@ -141,12 +140,11 @@ export default function PlanetSettingsDialog({ planet, onClose, onDone }: {
     <>
       {/* 设置弹层统一右侧抽屉(DrawerShell,2026-11-24 口径):瞬时型时序不变 */}
       <DrawerShell open={open} onClose={close} onClosed={onClose} testId="planet-settings">
-          <header className="flex items-center justify-between pr-[30px]">
+          <header className="flex items-center justify-between pr-8">
             <h3 className="m-0 text-sm font-medium">{t('planet.settingsTitle', { name: planet.name })}</h3>
           </header>
-          <section className="detail-section">
-          <div className="kv">
-            <span>{t('addplanet.name')}</span>
+          <SectionCard>
+          <Row label={t('addplanet.name')}>
             {custom ? (
               <input
                 className={inlineEditCls}
@@ -157,53 +155,44 @@ export default function PlanetSettingsDialog({ planet, onClose, onDone }: {
                 onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
               />
             ) : (
-              <span className="mono">{planet.name}</span>
+              <span className="font-mono break-all text-right">{planet.name}</span>
             )}
-          </div>
-          <div className="kv">
-            <span>{t('planet.iconLabel')}</span>
-            {custom ? (
-              <button className="kv" onClick={() => setShowPicker(true)} aria-label={t('icon.title')}>
-                <PlanetIconView icon={icon} color={color} name={name || planet.name} id={planet.id} size={20} />
-                <span className="chev" aria-hidden="true">›</span>
-              </button>
-            ) : (
+          </Row>
+          {custom ? (
+            <Row label={t('planet.iconLabel')} onClick={() => setShowPicker(true)} aria-label={t('icon.title')}>
+              <PlanetIconView icon={icon} color={color} name={name || planet.name} id={planet.id} size={20} />
+            </Row>
+          ) : (
+            <Row label={t('planet.iconLabel')} chevron={false}>
               <PlanetIconView icon={planet.icon} color={planet.color} name={planet.name} id={planet.id} size={20} />
-            )}
-          </div>
-          {!custom && <p className="section-foot">{t('planet.officialFooter')}</p>}
-        </section>
-        <section className="detail-section">
-          <div className="kv"><span>World ID</span><span className="mono">{d ? d.worldId.toString(16).padStart(16, '0') : '-'}</span></div>
-          <div className="kv">
-            <span>{t('planet.node')}</span>
-            <CopyableValue text={d?.lastNodeId ?? planet.nodeId ?? '-'} />
-          </div>
-          <div className="kv"><span>{t('planet.kind')}</span><span>{t(`planet.kind.${planet.type}`)}</span></div>
-          <div className="kv"><span>{t('planet.fileSize')}</span><span className="mono">{d ? locFileSize(d.fileSize) : '-'}</span></div>
-          <div className="kv"><span>{t('planet.revision')}</span><span className="mono">{d ? new Date(d.revisionTimeMs).toLocaleString() : '-'}</span></div>
-          {custom && (
-            <div className="kv">
-              <span>{t('planet.share')}</span>
-              <span className="kv-val">
-                <button className={linkCls} onClick={() => void shareFile()}>{t('planets.shareFile')}</button>
-                <span className="select-none text-[var(--muted)]" aria-hidden="true">|</span>
-                <button className={linkCls} onClick={() => void openQr()}>{t('planets.shareQr')}</button>
-              </span>
-            </div>
+            </Row>
           )}
-        </section>
-        <h4 className="group-title">{t('planet.diagnostics')}</h4>
-        <section className="detail-section">
-          <button className="kv" onClick={() => setShowPeers(true)}>
-            <span>{t('peers.title')}</span>
-            <span className="chev" aria-hidden="true">›</span>
-          </button>
-        </section>
+          {!custom && <SectionFoot>{t('planet.officialFooter')}</SectionFoot>}
+        </SectionCard>
+        <SectionCard>
+          <Row label="World ID" mono>{d ? d.worldId.toString(16).padStart(16, '0') : '-'}</Row>
+          <Row label={t('planet.node')}>
+            <CopyableValue text={d?.lastNodeId ?? planet.nodeId ?? '-'} />
+          </Row>
+          <Row label={t('planet.kind')}>{t(`planet.kind.${planet.type}`)}</Row>
+          <Row label={t('planet.fileSize')} mono>{d ? locFileSize(d.fileSize) : '-'}</Row>
+          <Row label={t('planet.revision')} mono>{d ? new Date(d.revisionTimeMs).toLocaleString() : '-'}</Row>
+          {custom && (
+            <Row label={t('planet.share')}>
+              <button className={linkCls} onClick={() => void shareFile()}>{t('planets.shareFile')}</button>
+              <span className="select-none text-muted-foreground" aria-hidden="true">|</span>
+              <button className={linkCls} onClick={() => void openQr()}>{t('planets.shareQr')}</button>
+            </Row>
+          )}
+        </SectionCard>
+        <GroupTitle>{t('planet.diagnostics')}</GroupTitle>
+        <SectionCard>
+          <Row label={t('peers.title')} onClick={() => setShowPeers(true)} />
+        </SectionCard>
         {custom && (
-          <section className="detail-section">
+          <SectionCard>
             <button className={dangerRowCls} onClick={() => setConfirmDel(true)}>{t('common.delete')}</button>
-          </section>
+          </SectionCard>
         )}
       </DrawerShell>
       {/* 图标选择/节点表/确认框/二维码与设置弹层平级(均经 portal 挂 body):

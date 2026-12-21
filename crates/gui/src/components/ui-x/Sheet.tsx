@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { X } from 'lucide-react';
 import { Dialog as SheetPrimitive } from 'radix-ui';
 import { cn } from '@/lib/utils';
 
@@ -10,14 +11,14 @@ import { cn } from '@/lib/utils';
 /// 且 Radix Presence 只认 keyframes 动画、接管不了 transition 卸载时序,
 /// 两拍动画的卸载控制必须自持——故整层按原件同源原语在封装层重排。
 /// 对译基线 .drawer-mask/.drawer 全系(styles.css 已删):
-/// 多层堆叠:--stack 反向序(最新层 0 贴右,底层逐层 right +44px 内推露左缘,
+/// 多层堆叠:--stack 反向序(最新层 0 贴右,底层逐层 translate -44px 内推露左缘,
 /// 被上层遮罩压暗);--layer 挂载序管 z-index(遮罩 30+layer、抽屉 31+layer,
 /// 后挂居上)。兄弟抽屉增删由 MutationObserver 监听 body childList 重排,
 /// 关闭动画期尚未卸载的层仍占位。Radix Portal 在 layout effect 后的下一轮
 /// commit 才挂出内容,故抽屉元素经回调 ref 落 state、重排 effect 以其为依赖
 /// (首帧 effect 拿不到节点,依赖 mounted 会扑空)。
 /// 动画:进出同 250ms——挂载先以 data-state=closed(translate 全量右移)入树,
-/// 16ms 双帧后翻 open 触发 translate/right 过渡滑入;关闭立即撤 open(data-state
+/// 16ms 双帧后翻 open 触发 translate 过渡滑入;关闭立即撤 open(data-state
 /// =closed 平滑滑出),250ms(jsdom 无 transition,定时兜底)后卸载并回调
 /// onClosed。onClosed 在真正卸载那一刻回调——瞬时型弹层由父层条件渲染控制
 /// 卸载,父层只能凭它清理状态,否则 onClose 一触发组件即被卸载,滑出被砍。
@@ -41,28 +42,30 @@ const sheetOverlayClasses = cn(
   // 遮罩:全屏 rgba(0,0,0,0.25),z-index 随 --layer(30+layer);透明度过渡
   // 承载淡入/淡出(基线 .drawer-mask.fade)
   'fixed inset-0 z-[calc(30_+_var(--layer,_0))] bg-[rgba(0,0,0,0.25)]',
-  'opacity-0 transition-opacity duration-[250ms] ease-[ease] data-[state=open]:opacity-100',
+  'opacity-0 transition-opacity duration-[250ms] ease-snappy data-[state=open]:opacity-100',
   'data-[state=closed]:pointer-events-none',
 );
 
 const sheetContentClasses = cn(
-  // 几何:右侧全高,fit-content 最小 360px;right 随 --stack 内推(44px/层);
-  // z-index 31+layer;内容纵排 gap 12px、padding 16px 18px、纵向滚动
-  'fixed inset-y-0 right-[calc(var(--stack,0)*44px)] z-[calc(31_+_var(--layer,_0))]',
-  'flex w-fit min-w-[360px] flex-col gap-3 overflow-y-auto py-4 px-[18px]',
+  // 几何:右侧全高,fit-content 最小 360px;多层内推 44px/层由 translate 承担
+  // (动画 right 等布局属性在弱设备上会抖,统一走 transform);z-index 31+layer;
+  // 内容纵排 gap 12px、padding 16px、纵向滚动
+  'fixed inset-y-0 right-0 z-[calc(31_+_var(--layer,_0))]',
+  'flex w-fit min-w-[360px] flex-col gap-3 overflow-y-auto p-4',
   // 面底/左缘 hairline/单侧投影(基线 .drawer)
   'bg-[var(--panel-2)] border-l border-l-[color:var(--border)] shadow-[-8px_0_24px_rgba(0,0,0,0.12)] outline-none',
-  // 滑入滑出:translate 承载位移动画,translate/right 同步 250ms(多层内推平滑)
-  'translate-x-full transition-[translate,right] duration-[250ms] ease-[ease] data-[state=open]:translate-x-0',
+  // 滑入滑出:open 停在 -44px×层号,closed 从该位再右移一个身位
+  'translate-x-[calc(var(--stack,0)*-44px)] transition-translate duration-[250ms] ease-snappy data-[state=closed]:translate-x-[calc(100%_+_var(--stack,0)_*_-44px)]',
   'data-[state=closed]:pointer-events-none',
 );
 
 const sheetCloseClasses = cn(
-  // 右上角统一关闭钮(基线 .drawer-close):常显面底+描边,hover 提亮
-  'absolute top-2.5 right-2.5 inline-flex size-7 items-center justify-center p-0 cursor-pointer',
-  'rounded-[6px] border border-[color:var(--border)] bg-[var(--panel)] text-[18px] leading-none text-[var(--muted)]',
-  'transition-colors duration-[120ms] ease-[ease]',
-  'hover:bg-[var(--panel-2)] hover:border-[color:var(--border-h)] hover:text-[var(--text)]',
+  // 右上角统一关闭钮:裸图标钮(与顶栏动作钮同款),hover 显面
+  'absolute top-2 right-2 inline-flex size-7 items-center justify-center p-0 cursor-pointer',
+  'rounded-[6px] border border-transparent bg-transparent text-muted-foreground',
+  'transition-colors duration-[120ms] ease-snappy',
+  'hover:bg-panel-3 hover:text-foreground',
+  'focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1',
 );
 
 export function Sheet({
@@ -162,7 +165,7 @@ export function Sheet({
             style={{ '--stack': stack, '--layer': layer } as CSSProperties}
           >
             <SheetPrimitive.Close className={sheetCloseClasses} aria-label={closeLabel}>
-              ×
+              <X size={16} strokeWidth={1.5} aria-hidden="true" />
             </SheetPrimitive.Close>
             {children}
           </aside>

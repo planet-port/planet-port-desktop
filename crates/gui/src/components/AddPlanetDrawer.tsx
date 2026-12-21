@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Check, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { api, asError } from '../api/client';
@@ -11,16 +12,7 @@ import QRScannerDialog, { extractHttpUrl } from './QRScannerDialog';
 import { useToast } from './Toaster';
 import { Button } from './ui-x/Button';
 import { Input } from './ui-x/Input';
-
-/// .kv 语义类 Tailwind 对译(与报告速查表同口径)
-const sectionCard = 'flex flex-col rounded-md border border-[color:var(--border)] bg-[var(--panel)] dark:bg-[#22252d] dark:border-[#2c3038] px-2 py-0.5';
-const rowDivider = 'relative before:absolute before:top-0 before:left-4 before:right-0 before:border-t before:border-[color:var(--border-soft)] before:content-[""]';
-const kvRow = 'flex items-center justify-between gap-3 -mx-2 px-2 py-1.5 text-[13px]';
-const kvButtonRow = `${kvRow} w-full cursor-pointer border-0 bg-transparent text-left rounded-[6px] transition-colors duration-[120ms] ease-[ease] enabled:hover:bg-[var(--panel)]`;
-const kvLabel = 'shrink-0 text-[var(--text)]';
-const kvVal = 'inline-flex min-w-0 items-center justify-end gap-1.5';
-const chev = 'shrink-0 text-sm leading-none text-[var(--faint)]';
-const groupTitle = 'mt-0.5 -mb-1.5 mr-2 text-xs font-medium text-[var(--muted)]';
+import { GroupTitle, Row, SectionCard } from './ui-x/Section';
 
 /// 添加行星抽屉(布局同 iOS AddPlanetPage/Form):身份预览区(虚线占位卡:
 /// 图标点击进选择器 + 行内名称 + 随机重掷)+ 来源三通道(文件行/扫码导入行/
@@ -89,11 +81,11 @@ export default function AddPlanetDrawer({ onClose }: { onClose: () => void }) {
   return (
     <>
       <DrawerShell open={open} onClose={close} onClosed={onClose} testId="add-planet-drawer">
-        <header className="flex items-center justify-between pr-[30px]">
+        <header className="flex items-center justify-between pr-8">
           <h3 className="m-0 text-sm font-medium">{t('addplanet.title')}</h3>
         </header>
         {/* 身份预览区(虚线占位卡):图标/名称/随机三件套,"尚未创建"的占位形态 */}
-        <section className="mb-2 flex flex-col items-center gap-3 rounded-md border border-dashed border-[color:var(--border-h)] px-3.5 py-5">
+        <section className="mb-2 flex flex-col items-center gap-3 rounded-md border border-dashed border-input px-4 py-5">
           <button className="plain" aria-label={t('icon.title')} onClick={() => setShowPicker(true)}>
             <PlanetIconView icon={animal} color={color} name={name || animal} id={animal} size={56} />
           </button>
@@ -105,39 +97,34 @@ export default function AddPlanetDrawer({ onClose }: { onClose: () => void }) {
             onChange={e => setName(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && canAdd && add.mutate()}
           />
-          <Button variant="icon" aria-label={t('addplanet.randomIcon')} title={t('addplanet.randomIcon')} onClick={rollIdentity}>↻</Button>
+          <Button variant="icon" aria-label={t('addplanet.randomIcon')} title={t('addplanet.randomIcon')} onClick={rollIdentity}>
+            <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+          </Button>
         </section>
-        <h4 className={groupTitle}>{t('addplanet.source')}</h4>
-        <section className={sectionCard}>
-          <button className={kvButtonRow} onClick={() => void pickFile()}>
-            <span className={kvLabel}>{t('addplanet.chooseFile')}</span>
-            {source && !/^https?:\/\//.test(source) ? (
-              <span className="text-xs text-[var(--ok)]">✓</span>
-            ) : (
-              <span className={chev} aria-hidden="true">›</span>
-            )}
-          </button>
-          <button className={`${kvButtonRow} ${rowDivider}`} onClick={() => setShowScanner(true)}>
-            <span className={kvLabel}>{t('addplanet.scanImport')}</span>
-            <span className={chev} aria-hidden="true">›</span>
-          </button>
-          <div className={`${kvRow} ${rowDivider}`}>
-            <span className={kvLabel}>URL</span>
-            <span className={`${kvVal} flex-1`}>
-              <Input
-                className="w-full min-w-0 text-right font-mono"
-                placeholder={t('addplanet.urlPlaceholder')}
-                value={url}
-                onChange={e => setUrl(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && url.trim()) setSource(url.trim());
-                }}
-              />
-              <Button size="sm" disabled={!url.trim()} onClick={() => setSource(url.trim())}>{t('common.import')}</Button>
-            </span>
-          </div>
-          {source && <p className={`${rowDivider} m-0 select-text break-all text-xs font-mono text-[var(--muted)]`}>{source}</p>}
-        </section>
+        <GroupTitle>{t('addplanet.source')}</GroupTitle>
+        <SectionCard>
+          <Row
+            label={t('addplanet.chooseFile')}
+            chevron={!(source && !/^https?:\/\//.test(source))}
+            onClick={() => void pickFile()}
+          >
+            {source && !/^https?:\/\//.test(source) && <Check size={16} strokeWidth={1.5} aria-hidden="true" className="text-ok" />}
+          </Row>
+          <Row label={t('addplanet.scanImport')} onClick={() => setShowScanner(true)} />
+          <Row label="URL" valueClass="flex-1">
+            <Input
+              className="w-full min-w-0 text-right font-mono"
+              placeholder={t('addplanet.urlPlaceholder')}
+              value={url}
+              onChange={e => setUrl(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && url.trim()) setSource(url.trim());
+              }}
+            />
+            <Button size="sm" disabled={!url.trim()} onClick={() => setSource(url.trim())}>{t('common.import')}</Button>
+          </Row>
+          {source && <p className="m-0 select-text break-all px-2 py-1.5 text-xs font-mono text-muted-foreground">{source}</p>}
+        </SectionCard>
         <Button variant="primary" block className="mt-2.5" disabled={!canAdd} onClick={() => add.mutate()}>
           {t('addplanet.action')}
         </Button>

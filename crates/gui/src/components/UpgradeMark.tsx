@@ -4,7 +4,7 @@ import { ArrowUp } from 'lucide-react';
 /// 悬停提示用 SVG 原生 <title> 子元素(lucide-react 类型已不接受 title 属性)
 export default function UpgradeMark({ label = '可升级' }: { label?: string }) {
   return (
-    <ArrowUp className="size-3 flex-none text-[var(--lamp)]" aria-label={label}>
+    <ArrowUp className="size-3 flex-none text-lamp" aria-label={label}>
       <title>{label}</title>
     </ArrowUp>
   );

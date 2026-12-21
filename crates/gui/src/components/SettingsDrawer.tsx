@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { getVersion } from '@tauri-apps/api/app';
@@ -13,43 +13,13 @@ import ReinstallDialog from './ReinstallDialog';
 import ThemeColorSheet from './ThemeColorSheet';
 import UpgradeMark from './UpgradeMark';
 import { Button } from './ui-x/Button';
+import { GroupTitle, Row, SectionCard } from './ui-x/Section';
 import { backgroundUrl } from '../background';
 import { compareVersion } from '../lib/version';
 import { setTheme, getTheme, type ThemeMode } from '../theme';
 import { switchLang } from '../i18n';
 
-/// .kv 语义类 Tailwind 对译(与报告速查表同口径)
-const sectionCard = 'flex flex-col rounded-md border border-[color:var(--border)] bg-[var(--panel)] dark:bg-[#22252d] dark:border-[#2c3038] px-2 py-0.5';
-const rowDivider = 'relative before:absolute before:top-0 before:left-4 before:right-0 before:border-t before:border-[color:var(--border-soft)] before:content-[""]';
-const kvRow = 'flex items-center justify-between gap-3 -mx-2 px-2 py-1.5 text-[13px]';
-const kvButtonRow = `${kvRow} w-full cursor-pointer border-0 bg-transparent text-left rounded-[6px] transition-colors duration-[120ms] ease-[ease] enabled:hover:bg-[var(--panel)]`;
-const kvLabel = 'shrink-0 text-[var(--text)]';
-const kvVal = 'inline-flex min-w-0 items-center justify-end gap-1.5';
-const chev = 'shrink-0 text-sm leading-none text-[var(--faint)]';
-const smallText = 'text-xs text-[var(--muted)]';
-const groupTitle = 'mt-0.5 -mb-1.5 mr-2 text-xs font-medium text-[var(--muted)]';
-const monoValue = 'font-mono break-all text-right';
-
-/// 值行(label + 当前值 + ›)通用骨架:进下级勾选页的行与展示行共用
-function ValueRow({
-  label, value, onClick, testId, divider,
-}: {
-  label: string;
-  value: ReactNode;
-  onClick?: () => void;
-  testId?: string;
-  divider?: boolean;
-}) {
-  return (
-    <button className={divider ? `${kvButtonRow} ${rowDivider}` : kvButtonRow} data-testid={testId} onClick={onClick}>
-      <span className={kvLabel}>{label}</span>
-      <span className={kvVal}>
-        {value}
-        <span className={chev} aria-hidden="true">›</span>
-      </span>
-    </button>
-  );
-}
+const smallText = 'text-xs text-muted-foreground';
 
 /// 设置抽屉(布局参照 iOS PrefsView,即时生效无保存按钮):身份/语言/外观
 /// (模式+主题色行+背景行)/关于(检查更新行+gui/cli/daemon 三组件版本+Core 版本)/
@@ -126,94 +96,70 @@ export default function SettingsDrawer({
   return (
     <>
       <DrawerShell open={open} onClose={close} onClosed={onClose} testId="settings-drawer">
-        <header className="flex items-center justify-between pr-[30px]">
+        <header className="flex items-center justify-between pr-8">
           <h3 className="m-0 text-sm font-medium">{t('settings.title')}</h3>
         </header>
         <IdentitySection />
-        <h4 className={groupTitle}>{t('settings.language')}</h4>
-        <section className={sectionCard}>
-          <ValueRow label={t('settings.language')} value={<span className={smallText}>{i18n.language === 'zh' ? '中文' : 'English'}</span>} onClick={() => setLayer('lang')} testId="settings-lang-row" />
-        </section>
-        <h4 className={groupTitle}>{t('settings.appearance')}</h4>
-        <section className={sectionCard}>
-          <ValueRow label={t('settings.appearance')} value={<span className={smallText}>{t(`settings.theme.${theme}`)}</span>} onClick={() => setLayer('theme')} testId="settings-appearance-row" />
+        <GroupTitle>{t('settings.language')}</GroupTitle>
+        <SectionCard>
+          <Row label={t('settings.language')} onClick={() => setLayer('lang')} testId="settings-lang-row">
+            <span className={smallText}>{i18n.language === 'zh' ? '中文' : 'English'}</span>
+          </Row>
+        </SectionCard>
+        <GroupTitle>{t('settings.appearance')}</GroupTitle>
+        <SectionCard>
+          <Row label={t('settings.appearance')} onClick={() => setLayer('theme')} testId="settings-appearance-row">
+            <span className={smallText}>{t(`settings.theme.${theme}`)}</span>
+          </Row>
           {/* 主题色行:当前色点 + chevron 进色板弹层(iOS 外观组首位行) */}
-          <ValueRow
-            divider
-            label={t('settings.accent')}
-            value={
-              <span
-                aria-hidden="true"
-                className="inline-block size-4 rounded-full border border-[color:var(--border)] bg-[var(--primary)]"
-              />
-            }
-            onClick={() => setLayer('accent')}
-          />
+          <Row label={t('settings.accent')} onClick={() => setLayer('accent')}>
+            <span aria-hidden="true" className="inline-block size-4 rounded-full border border-border bg-primary" />
+          </Row>
           {/* 背景行:缩略图/未设置 + chevron 进选图弹层 */}
-          <ValueRow
-            divider
-            label={t('settings.background')}
-            value={
-              backgroundUrl() ? (
-                <img src={backgroundUrl()!} alt="" className="size-7 rounded-[6px] border border-[color:var(--border)] object-cover" />
-              ) : (
-                <span className={smallText}>{t('common.notSet')}</span>
-              )
-            }
-            onClick={() => setLayer('background')}
-          />
-        </section>
-        <h4 className={groupTitle}>{t('settings.about')}</h4>
-        <section className={sectionCard}>
+          <Row label={t('settings.background')} onClick={() => setLayer('background')}>
+            {backgroundUrl() ? (
+              <img src={backgroundUrl()!} alt="" className="size-7 rounded-[6px] border border-border object-cover" />
+            ) : (
+              <span className={smallText}>{t('common.notSet')}</span>
+            )}
+          </Row>
+        </SectionCard>
+        <GroupTitle>{t('settings.about')}</GroupTitle>
+        <SectionCard>
           {/* 检查更新:手动触发,结果弹窗在 App 层(托盘入口共用) */}
-          <ValueRow
+          <Row
             label={t('settings.checkUpdate')}
-            value={
-              checking ? (
-                <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--primary)] [animation-duration:0.8s]" aria-label="checking" />
-              ) : null
-            }
             onClick={checking ? undefined : onCheckUpdate}
+            chevron={!checking}
             testId="settings-check-update"
-          />
-          <div className={`${kvRow} ${rowDivider}`}>
-            <span className={kvLabel}>planet-port-gui</span>
-            <span className={monoValue}>
-              <span className="inline-flex items-center gap-1">
-                {version || '-'}
-                {guiUpdate != null && <UpgradeMark label={t('statusbar.upgradable')} />}
-              </span>
-            </span>
-          </div>
-          <div className={`${kvRow} ${rowDivider}`}>
-            <span className={kvLabel}>planet-port</span>
-            <span className={monoValue}>
-              <span className="inline-flex items-center gap-1">
-                {cliVersion || manifest?.cli || '-'}
-                {/* 图标判据与显示值同源:cli 的探测即磁盘口径 */}
-                {compareVersion(cliVersion, manifest?.cli ?? null) === 'older' && <UpgradeMark label={t('statusbar.upgradable')} />}
-              </span>
-            </span>
-          </div>
-          <div className={`${kvRow} ${rowDivider}`}>
-            <span className={kvLabel}>planet-portd</span>
-            <span className={monoValue}>
-              <span className="inline-flex items-center gap-1">
-                {daemonVersion || manifest?.daemon || '-'}
-                {/* 图标判据用磁盘探测口径(installedDaemon),与运行中显示值不同源 */}
-                {compareVersion(installedDaemon, manifest?.daemon ?? null) === 'older' && <UpgradeMark label={t('statusbar.upgradable')} />}
-              </span>
-            </span>
-          </div>
-          <div className={`${kvRow} ${rowDivider}`}><span className={kvLabel}>ZeroTier Core</span><span className={monoValue}>{coreVersion ?? '-'}</span></div>
-          <div className={`${kvRow} ${rowDivider}`}><span className={kvLabel}>{t('settings.buildTime')}</span><span className={monoValue}>{buildTime || '-'}</span></div>
-        </section>
+          >
+            {checking && (
+              <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-border border-t-primary [animation-duration:0.8s]" aria-label="checking" />
+            )}
+          </Row>
+          <Row label="planet-port-gui" mono>
+            {version || '-'}
+            {guiUpdate != null && <UpgradeMark label={t('statusbar.upgradable')} />}
+          </Row>
+          <Row label="planet-port" mono>
+            {cliVersion || manifest?.cli || '-'}
+            {/* 图标判据与显示值同源:cli 的探测即磁盘口径 */}
+            {compareVersion(cliVersion, manifest?.cli ?? null) === 'older' && <UpgradeMark label={t('statusbar.upgradable')} />}
+          </Row>
+          <Row label="planet-portd" mono>
+            {daemonVersion || manifest?.daemon || '-'}
+            {/* 图标判据用磁盘探测口径(installedDaemon),与运行中显示值不同源 */}
+            {compareVersion(installedDaemon, manifest?.daemon ?? null) === 'older' && <UpgradeMark label={t('statusbar.upgradable')} />}
+          </Row>
+          <Row label="ZeroTier Core" mono>{coreVersion ?? '-'}</Row>
+          <Row label={t('settings.buildTime')} mono>{buildTime || '-'}</Row>
+        </SectionCard>
         {/* 安装区(抽屉底部独立块):全宽安装按钮;
             无内嵌资源(dev/未组包)整块不渲染(原 DaemonInstallRow 口径) */}
         {manifest && (
           <section className="mt-auto pt-4" data-testid="settings-install-block">
             {/* 2026-11-27 产品口径:版本差异提示行不再展示,仅保留按钮(隐藏≠删除) */}
-            {/* <div className="mb-1.5 flex flex-col gap-0.5 px-1 text-xs font-mono text-[var(--muted)]">
+            {/* <div className="mb-1.5 flex flex-col gap-0.5 px-1 text-xs font-mono text-muted-foreground">
               <span data-testid="settings-ver-daemon">
                 planet-portd {verLine(installedDaemon, manifest.daemon)}
               </span>

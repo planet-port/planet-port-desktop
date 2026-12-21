@@ -100,9 +100,9 @@ export default function BootInstallGate({
         </div>
       )}
       {phase === 'waiting' && (
-        <div className="flex items-center gap-2.5" data-testid="boot-install-waiting">
+        <div className="flex items-center gap-2" data-testid="boot-install-waiting">
           <span
-            className="inline-block size-3.5 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--primary)] [animation-duration:0.8s]"
+            className="inline-block size-3.5 animate-spin rounded-full border-2 border-[var(--border)] border-t-primary [animation-duration:0.8s]"
             aria-label="installing"
           />
           <span className="text-[13px] text-muted-foreground">{t('settings.installing')}</span>

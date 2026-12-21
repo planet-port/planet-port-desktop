@@ -76,11 +76,11 @@ function ToastContent({
   dismiss?: () => void;
 }) {
   return (
-    <div className={cn(toastContentClasses, toastKindClasses[kind], 'flex items-center gap-2.5', kind)}>
+    <div className={cn(toastContentClasses, toastKindClasses[kind], 'flex items-center gap-2', kind)}>
       <span className="min-w-0">{text}</span>
       {action && (
         <button
-          className="shrink-0 cursor-pointer rounded-[4px] border border-[color:var(--border-h)] bg-transparent px-1.5 py-0.5 text-xs text-primary transition-colors duration-[120ms] ease-[ease] hover:bg-[var(--panel-2)]"
+          className="shrink-0 cursor-pointer rounded-[6px] border border-input bg-transparent px-1.5 py-0.5 text-xs text-primary transition-colors duration-[120ms] ease-snappy hover:bg-row-hover"
           onClick={() => {
             dismiss?.();
             action.onClick();

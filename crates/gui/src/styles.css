@@ -1,20 +1,32 @@
 /* 视觉体系:Linear 学派暗色密度 —— 1px 边框分层、无阴影无渐变、mono 机器数据、
    彩色只承载状态与焦点。:root 亮色 + [data-theme='dark'] 暗色(主设计),亮色同构推导。
-   本文件只剩两块:CSS 变量单一真源 + 弹层/抽屉批保留的语义类(kv 系/seg/check 等);
-   页面、卡片、按钮、输入、toast、抽屉壳均已迁 Tailwind/ui-x,不再有对应规则。 */
+   本文件只剩两块:CSS 变量单一真源 + 少量不便组件化的规则(seg 分段控件、
+   背景图承载层);设置卡/行/标题/泊位灯等均走 ui-x 组件。
+   间距刻度 4px 网格(行内微调允许 2px);圆角三档:控件 6 / 卡 8 / 弹层 10。
+   --lamp(青)是唯一的状态灯色:顶栏 daemon、行星头、网络卡、工具带共用一盏灯。 */
 :root {
   --bg: #fafafa;
   --panel: #ffffff;
   --panel-2: #f4f5f8;
+  /* 抽屉(--panel-2 底)上的设置卡面:比抽屉亮一档 */
+  --panel-3: #ffffff;
   --border: #e3e5ea;
   --border-h: #c9ccd4;
   --border-soft: #eceef2;
+  --border-2: #e3e5ea;
+  /* 可点设置行 hover 面 */
+  --row-hover: #f4f5f8;
   --text: #20222a;
   --muted: #6c707c;
   --faint: #9298a3;
   --primary: #5661c9;
   /* hover 派生:自选主题色时只覆盖 --primary,亮色主题 hover 加深 */
   --primary-h: color-mix(in srgb, var(--primary) 86%, #000);
+  /* 主按钮实底:亮色用主题色,暗色用 ramp 的 off-white(主题色在暗色下与白字
+     对比不足 4.5:1,且 off-white 主钮让紫色只留在开关/选中/焦点) */
+  --btn-primary-bg: var(--primary);
+  --btn-primary-bg-h: var(--primary-h);
+  --btn-primary-fg: #ffffff;
   --danger: #d4494f;
   --ok: #19935a;
   --warn: #a97a0a;
@@ -25,20 +37,27 @@
   --knob: #ffffff;
   --knob-on: #ffffff;
   --radius: 8px;
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-theme='dark'] {
   --bg: #0e0f12;
   --panel: #16181d;
   --panel-2: #1b1e24;
+  --panel-3: #22252d;
   --border: #262a33;
   --border-h: #3a4050;
   --border-soft: #1e222a;
+  --border-2: #2c3038;
+  --row-hover: #2c313c;
   --text: #e7e9ec;
   --muted: #9aa1ad;
   --faint: #6b7280;
   --primary: #8b9cf5;
   /* 暗色主题 hover 提亮(同上,单一注入点) */
   --primary-h: color-mix(in srgb, var(--primary) 84%, #fff);
+  --btn-primary-bg: #e7e9ec;
+  --btn-primary-bg-h: #ffffff;
+  --btn-primary-fg: #0e0f12;
   --danger: #f87171;
   --ok: #4ade80;
   --warn: #f5c147;
@@ -60,57 +79,26 @@ body {
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  /* 中文断行:句读与合闭合符号不得起行 */
+  line-break: strict;
+  overflow-wrap: anywhere;
 }
-/* 裸图标钮(.plain,添加抽屉扫码/图标占位/详情二维码钮)聚焦态 */
-.plain:focus-visible {
-  outline: 1px solid var(--primary);
-  outline-offset: 1px;
-}
+h3, h4 { text-wrap: balance; }
 .mono { font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; }
 .small { font-size: 12px; color: var(--muted); }
 
-/* 内容分组 = 卡片(macOS 系统设置/iOS Form 范式):卡底比抽屉底亮一档,
-   行间 hairline 分隔——静止状态即可识别"这组东西可交互";可点行 hover
-   背景以负 margin 撑满卡片内宽 */
-.drawer-section, .detail-section {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 2px 8px;
-  display: flex; flex-direction: column;
-}
-[data-theme='dark'] .drawer-section, [data-theme='dark'] .detail-section {
-  background: #22252d; border-color: #2c3038;
-}
-/* 分组标题 = 卡外裸文字(iOS/macOS 设置形态):不进卡片,悬于卡上方;
-   drawer 纵向 gap 12px 下,负 margin 使标题贴近卡片(净距 6px)、
-   与上一组拉开(14px) */
-.group-title {
-  margin: 2px 8px -6px 0;
-  font-size: 12px; color: var(--muted); font-weight: 500;
-}
-/* iOS 形态分隔线:从行文字起点开始(左缩进),右到卡边——
-   行盒统一负 margin 撑满卡内宽(padding 8px 内嵌),线挂行首伪元素 */
-.drawer-section > *, .detail-section > * { position: relative; }
-.drawer-section > * + *, .detail-section > * + * { border-top: none; }
-.drawer-section > * + *::before, .detail-section > * + *::before {
-  content: ''; position: absolute; top: 0; left: 16px; right: 0;
-  border-top: 1px solid var(--border-soft);
-}
-/* iOS 勾选态:选中行右侧 primary 色 ✓ */
-.check { color: var(--primary); font-weight: 600; }
 /* 分段控件:整组一个圆角凹陷轨道(底色比所在卡再深一档,浅色下不与卡面同色),
    选中项浮起为面板块——选中态由"块"而非颜色承担 */
 .seg {
-  display: flex; gap: 2px; padding: 2px; margin: 6px 0;
+  display: flex; gap: 2px; padding: 2px; margin: 4px 0;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
 }
 .seg button {
-  flex: 1; border: none; background: none; border-radius: 5px;
-  padding: 5px 0; cursor: pointer; font: inherit; font-size: 12px; color: var(--muted);
-  transition: color .12s ease, background-color .12s ease;
+  flex: 1; border: none; background: none; border-radius: 4px;
+  padding: 4px 0; cursor: pointer; font: inherit; font-size: 12px; color: var(--muted);
+  transition: color .12s var(--ease-snappy), background-color .12s var(--ease-snappy);
 }
 .seg button:hover:not(.active):not(:disabled) { color: var(--text); }
 .seg button.active { color: var(--text); background: var(--panel); box-shadow: 0 0 0 1px var(--border); }
@@ -125,33 +113,14 @@ body {
   min-width: 28px; min-height: 28px;
   background: none; border: none; padding: 0; cursor: pointer; border-radius: 6px;
   color: var(--muted);
-  transition: background-color .12s ease, color .12s ease;
+  transition: background-color .12s var(--ease-snappy), color .12s var(--ease-snappy);
 }
-.plain:hover:not(:disabled) { background: var(--panel); color: var(--text); }
+.plain:hover:not(:disabled) { background: var(--row-hover); color: var(--text); }
+.plain:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: 1px;
+}
 
-/* ---- 网络详情/行星设置(Task 14/15) ---- */
-.kv { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; padding: 6px 0; }
-/* iOS 设置行:label 主文字色(可点行的可点信号),值侧灰 */
-.kv > span:first-child { color: var(--text); flex: none; }
-.kv .mono { text-align: right; word-break: break-all; }
-/* kv 值区:值 + 附属动作(二维码按钮/多分享按钮)并排 */
-.kv-val { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
-/* 整行可点的 kv(诊断入口/图标行):button 复用 .kv 排版;hover 整行
-   背景变化(负 margin + padding 补偿撑满行宽),背景才是"可点"的信号 */
-button.kv {
-  width: 100%; background: none; border: none; padding: 6px 8px; margin: 0 -8px;
-  cursor: pointer; font: inherit; text-align: left; border-radius: 6px;
-  transition: background-color .12s ease;
-}
-button.kv:hover { background: var(--panel); }
-button.kv:hover .chev { color: var(--muted); }
-/* 卡内 kv 行盒统一(iOS):div 行也补内嵌 padding+负 margin 撑满卡内宽,
-   行文字起点与 button 行一致(卡内 16px),分隔线::before 缩进对齐 */
-.drawer-section > .kv, .detail-section > .kv { padding: 6px 8px; margin: 0 -8px; }
-/* 行入口 chevron */
-.chev { color: var(--faint); font-size: 14px; line-height: 1; flex: none; }
-/* 组 footer 说明(iOS Form footer 对位) */
-.section-foot { margin: 2px 0 0; font-size: 12px; color: var(--faint); }
 /* DNS 网络下发服务器只读行 */
 .dns-net-server { font-size: 13px; color: var(--text); }
 

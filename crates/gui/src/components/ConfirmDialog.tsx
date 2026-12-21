@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from './ui-x/AlertDialog';
 import { Button } from './ui-x/Button';
@@ -26,7 +27,9 @@ export default function ConfirmDialog({ open, title, message, confirmLabel, dang
       <AlertDialogContent testId="confirm-dialog" className="w-[380px]">
         <div className="flex items-center justify-between gap-2">
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <Button variant="icon" aria-label={t('common.close')} onClick={onCancel}>×</Button>
+          <Button variant="icon" aria-label={t('common.close')} onClick={onCancel}>
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+          </Button>
         </div>
         <p className="m-0 leading-[1.6] break-words">{message}</p>
         <div className="mt-4 flex justify-end gap-2">

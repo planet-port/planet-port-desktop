@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils';
 /// placeholder/focus 边两件原件语义 + 基线 textarea.input 的 resize:vertical
 /// (当前仓库无 textarea 调用方,接口按基线预留)。
 const inputClasses =
-  'h-auto w-auto min-w-0 rounded-[6px] border border-border bg-[var(--panel-2)] dark:bg-[var(--panel-2)] px-2.5 py-1.5 text-[13px] md:text-[13px] shadow-none transition-[border-color,box-shadow] duration-[120ms] ease-[ease] outline-none enabled:hover:border-input focus-visible:ring-0 focus-visible:bg-[var(--panel)] focus-visible:shadow-[0_0_0_1px_var(--primary)] disabled:pointer-events-auto disabled:cursor-default disabled:opacity-100 disabled:text-[var(--off)] disabled:bg-[var(--panel-2)] file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground';
+  'h-auto w-auto min-w-0 rounded-[6px] border border-border bg-[var(--panel-2)] dark:bg-[var(--panel-2)] px-2.5 py-1.5 text-[13px] md:text-[13px] shadow-none transition-[border-color,box-shadow] duration-[120ms] ease-snappy outline-none enabled:hover:border-input focus-visible:ring-0 focus-visible:bg-[var(--panel)] focus-visible:shadow-[0_0_0_1px_var(--primary)] disabled:pointer-events-auto disabled:cursor-default disabled:opacity-100 disabled:text-off disabled:bg-[var(--panel-2)] file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground';
 
 type InputProps<T extends 'input' | 'textarea' = 'input'> = ComponentProps<T> & {
   as?: T;

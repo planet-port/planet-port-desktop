@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import * as QRCode from 'qrcode';
 import { encodeFrames, QRTooLargeError } from '../ztp/frames';
@@ -76,27 +77,27 @@ export default function QRShareSheet({
 
   return (
     <DrawerShell open={open} onClose={close} onClosed={onDismiss}>
-      <header className="flex items-center justify-between pr-[30px]">
+      <header className="flex items-center justify-between pr-8">
         <h3 className="m-0 text-sm font-medium">{title}</h3>
       </header>
         <div className="w-[380px] text-center">
           {subtitle && <p className="small">{subtitle}</p>}
           {frames === null ? (
-            <div className="py-12 text-center text-[var(--muted)]">{t('qrtransfer.tooLarge')}</div>
+            <div className="py-12 text-center text-muted-foreground">{t('qrtransfer.tooLarge')}</div>
           ) : urls.length === 0 ? (
-            <div className="py-12 text-center text-[var(--muted)]">{t('qrtransfer.generating')}</div>
+            <div className="py-12 text-center text-muted-foreground">{t('qrtransfer.generating')}</div>
           ) : (
             <>
               <div className="relative my-2 inline-block">
                 <img src={urls[Math.min(index, urls.length - 1)]} alt="QR" className="size-[260px] [image-rendering:pixelated]" />
                 {frames.length > 1 && (
-                  <span className="absolute -right-2 -bottom-2 rounded-full border border-border bg-[var(--panel)] px-2.5 py-px text-xs text-[var(--muted)]">
+                  <span className="absolute -right-2 -bottom-2 rounded-full border border-border bg-[var(--panel)] px-2.5 py-px text-xs text-muted-foreground">
                     {index + 1}/{frames.length}
                   </span>
                 )}
               </div>
               {frames.length > 1 && (
-                <div className="mt-1.5 flex items-center justify-center gap-3.5">
+                <div className="mt-1.5 flex items-center justify-center gap-4">
                   <label className="small">
                     <input type="checkbox" checked={manual} onChange={e => setManual(e.target.checked)} /> {t('qrtransfer.manual')}
                   </label>
@@ -109,8 +110,12 @@ export default function QRShareSheet({
                   </div>
                   {manual && (
                     <div className="flex gap-1">
-                      <Button onClick={() => setIndex(i => (i - 1 + frames.length) % frames.length)}>‹</Button>
-                      <Button onClick={() => setIndex(i => (i + 1) % frames.length)}>›</Button>
+                      <Button aria-label="prev" onClick={() => setIndex(i => (i - 1 + frames.length) % frames.length)}>
+                        <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+                      </Button>
+                      <Button aria-label="next" onClick={() => setIndex(i => (i + 1) % frames.length)}>
+                        <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+                      </Button>
                     </div>
                   )}
                 </div>

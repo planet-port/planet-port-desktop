@@ -35,8 +35,8 @@ export default function UpdateDialog({
           {phase === 'found' ? t('update.foundTitle') : phase === 'latest' ? t('update.upToDateTitle') : phase === 'failed' ? t('update.failedTitle') : t('update.checking')}
         </DialogTitle>
         {phase === 'checking' && (
-          <div className="flex items-center gap-2.5" data-testid="update-checking">
-            <span className="inline-block size-3.5 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--primary)] [animation-duration:0.8s]" aria-label="checking" />
+          <div className="flex items-center gap-2" data-testid="update-checking">
+            <span className="inline-block size-3.5 animate-spin rounded-full border-2 border-[var(--border)] border-t-primary [animation-duration:0.8s]" aria-label="checking" />
             <span className="text-[13px] text-muted-foreground">{t('update.checking')}</span>
           </div>
         )}

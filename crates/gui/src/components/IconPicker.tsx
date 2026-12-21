@@ -8,11 +8,11 @@ import { Button } from './ui-x/Button';
 /// 基线 .icon-grid 系对译(styles.css 已删,本组件独占):92 宫格 8 列,
 /// 32px 方钮 --panel 底 1px 边,选中主色边;亮色主题图形压黑、暗色还原
 const gridBtnCls =
-  'flex h-8 cursor-pointer items-center justify-center rounded-[6px] border bg-[var(--panel)] transition-colors duration-[120ms] ease-[ease] focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1';
+  'flex h-8 cursor-pointer items-center justify-center rounded-[6px] border bg-[var(--panel)] transition-colors duration-[120ms] ease-snappy focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1';
 const gridImgCls = 'size-5 opacity-75 brightness-0 dark:opacity-100 dark:brightness-100';
 /// .color-grid 对译:28px 色块 2px 边,hover 放大 6%,选中 --text 描边
 const colorBtnCls =
-  'h-7 w-full cursor-pointer rounded-[6px] border-2 transition-[border-color,transform] duration-[120ms] ease-[ease] focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1';
+  'h-7 w-full cursor-pointer rounded-[6px] border-2 transition-[border-color,transform] duration-[120ms] ease-snappy focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-1';
 
 /// 图标选择器(iOS IconPickerSheet 对齐):图形 92 宫格 + 底色 24 预设/随机。
 /// 确认语义为「完成」回传当前选择;取消不回传。
@@ -32,7 +32,7 @@ export default function IconPicker({ animal, color, onSelect, onClose }: {
   const [c, setC] = useState(color);
   return (
     <DrawerShell open={open} onClose={close} onClosed={onClose}>
-      <header className="flex items-center justify-between pr-[30px]">
+      <header className="flex items-center justify-between pr-8">
         <h3 className="m-0 text-sm font-medium">{t('icon.title')}</h3>
       </header>
         <div className="seg">
@@ -64,7 +64,7 @@ export default function IconPicker({ animal, color, onSelect, onClose }: {
                   aria-label={h}
                   aria-pressed={h === c}
                   style={{ background: h }}
-                  className={`${colorBtnCls} ${h === c ? 'border-[var(--text)]' : 'border-border hover:scale-[1.06] hover:border-input'}`}
+                  className={`${colorBtnCls} ${h === c ? 'border-foreground' : 'border-border hover:scale-[1.06] hover:border-input'}`}
                   onClick={() => setC(h)}
                 />
               ))}
