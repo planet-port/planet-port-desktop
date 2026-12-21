@@ -36,7 +36,8 @@ import { cn } from '@/lib/utils';
 /// 挂载,卸载时机由本层定时器独占(Radix Presence 只认 keyframes 动画,对
 /// transition 无效,不能替行卸载时序)。关闭钮文案经 closeLabel 注入(封装层
 /// 不做 i18n,shadcn 原件同口径),几何/配色定格基线 .drawer-close(28px 面底
-/// 描边方块)。
+/// 描边方块)。宽度由容器定而非内容:默认 400px(w-fit 会让宽度随最长不可断行
+/// 内容漂移,同一详情页断开/连接态宽度不一致);wide 档给多列表格(节点表)。
 
 const sheetOverlayClasses = cn(
   // 遮罩:全屏 rgba(0,0,0,0.25),z-index 随 --layer(30+layer);透明度过渡
@@ -47,11 +48,11 @@ const sheetOverlayClasses = cn(
 );
 
 const sheetContentClasses = cn(
-  // 几何:右侧全高,fit-content 最小 360px;多层内推 44px/层由 translate 承担
+  // 几何:右侧全高;多层内推 44px/层由 translate 承担
   // (动画 right 等布局属性在弱设备上会抖,统一走 transform);z-index 31+layer;
   // 内容纵排 gap 12px、padding 16px、纵向滚动
   'fixed inset-y-0 right-0 z-[calc(31_+_var(--layer,_0))]',
-  'flex w-fit min-w-[360px] flex-col gap-3 overflow-y-auto p-4',
+  'flex flex-col gap-3 overflow-y-auto p-4',
   // 面底/左缘 hairline/单侧投影(基线 .drawer)
   'bg-[var(--panel-2)] border-l border-l-[color:var(--border)] shadow-[-8px_0_24px_rgba(0,0,0,0.12)] outline-none',
   // 滑入滑出:open 停在 -44px×层号,closed 从该位再右移一个身位
@@ -73,6 +74,7 @@ export function Sheet({
   onClose,
   onClosed,
   testId,
+  wide = false,
   closeLabel = 'Close',
   children,
 }: {
@@ -80,6 +82,8 @@ export function Sheet({
   onClose: () => void;
   onClosed?: () => void;
   testId?: string;
+  /** 宽档:多列表格用(对齐原 760px 宽档语义,窄窗留 40px 边);默认 400px */
+  wide?: boolean;
   closeLabel?: string;
   children: ReactNode;
 }) {
@@ -161,7 +165,7 @@ export function Sheet({
             ref={setEl}
             data-slot="sheet-content"
             data-testid={testId}
-            className={sheetContentClasses}
+            className={cn(sheetContentClasses, wide ? 'w-[min(760px,calc(100vw-40px))]' : 'w-[400px] max-w-full')}
             style={{ '--stack': stack, '--layer': layer } as CSSProperties}
           >
             <SheetPrimitive.Close className={sheetCloseClasses} aria-label={closeLabel}>

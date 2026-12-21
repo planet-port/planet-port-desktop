@@ -27,12 +27,12 @@ export default function PeersDialog({ planet, onClose }: { planet?: string; onCl
   });
   const rows = q.data?.peers ?? [];
   return (
-    <DrawerShell open={open} onClose={close} onClosed={onClose} testId="peers-dialog">
+    <DrawerShell open={open} onClose={close} onClosed={onClose} testId="peers-dialog" wide>
       <header className="flex items-center justify-between pr-8">
         <h3 className="m-0 text-sm font-medium">{t('peers.title')}</h3>
       </header>
-      {/* 六列表格定宽撑开抽屉(对齐原宽档 760px 语义,窄窗留 40px 边) */}
-      <div className="w-[min(720px,calc(100vw-80px))]">
+      {/* 六列表格:抽屉走 wide 宽档(容器定宽,见 ui-x/Sheet),表格撑满 */}
+      <div>
         {rows.length > 0 && (
           <table className="w-full overflow-hidden rounded-md border border-border border-collapse bg-card">
             <thead>

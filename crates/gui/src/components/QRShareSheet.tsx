@@ -80,7 +80,7 @@ export default function QRShareSheet({
       <header className="flex items-center justify-between pr-8">
         <h3 className="m-0 text-sm font-medium">{title}</h3>
       </header>
-        <div className="w-[380px] text-center">
+        <div className="w-full text-center">
           {subtitle && <p className="small">{subtitle}</p>}
           {frames === null ? (
             <div className="py-12 text-center text-muted-foreground">{t('qrtransfer.tooLarge')}</div>
