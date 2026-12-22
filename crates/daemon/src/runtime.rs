@@ -156,7 +156,7 @@ impl NodeSink for DaemonSink {
                 let nl = lock(&self.net_local).get(&nwid).cloned();
                 let mut cfg = cfg;
                 if let Some(nl) = &nl {
-                    cfg.routes = nl.effective_routes(&cfg.routes);
+                    cfg.routes = nl.effective_routes(&cfg.routes, &cfg.assigned);
                     cfg.assigned = nl.effective_assigned(&cfg.assigned);
                 }
                 let r = lock(&self.plane).apply(&cfg, &self.frame_tx);
@@ -554,7 +554,7 @@ pub(crate) fn rescan_conflicts(app: &AppState) {
             .map(|c| {
                 let nl = net_local.get(&c.nwid);
                 let routes = nl
-                    .map(|nl| nl.effective_routes(&c.routes))
+                    .map(|nl| nl.effective_routes(&c.routes, &c.assigned))
                     .unwrap_or_else(|| c.routes.clone());
                 let assigned = nl
                     .map(|nl| nl.effective_assigned(&c.assigned))

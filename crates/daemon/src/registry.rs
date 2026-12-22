@@ -169,14 +169,15 @@ fn same_subnet(a: &IpNet, b: &IpNet) -> bool {
     }
 }
 
-fn parse_cidr(s: &str) -> Option<IpNet> {
+pub(crate) fn parse_cidr(s: &str) -> Option<IpNet> {
     let (addr, prefix) = s.split_once('/')?;
     Some(IpNet { addr: addr.parse().ok()?, prefix: prefix.parse().ok()? })
 }
 
 /// target 是否为网络自身网段(主机位归零后与 assigned 各自归零网段全等,
-/// 复用 same_subnet 归一口径)。投影为 RouteLine.ownSubnet,GUI 逐条开关
-/// 渲染条件据此替代旧「首条下标」启发式
+/// 复用 same_subnet 归一口径)。投影为 RouteLine.ownSubnet(替代旧「首条
+/// 下标」启发式):停用它即切断网络本段,故三层锁定——GUI 该行开关开启且
+/// 禁用、set 入口拒绝其进停用清单、effective_routes 豁免逐条停用过滤
 pub(crate) fn is_own_subnet(target: &IpNet, assigned: &[IpNet]) -> bool {
     assigned.iter().any(|a| same_subnet(a, target))
 }
@@ -192,13 +193,15 @@ impl NetLocal {
     }
 
     /// 实际生效的 managed routes:四级过滤 managed→global→default→逐条停用。
-    /// sink 的 on_net_config 与 set 端点的即时重放共用本口径
-    pub fn effective_routes(&self, routes: &[ManagedRoute]) -> Vec<ManagedRoute> {
+    /// 本段网段豁免逐条停用:历史遗留条目与控制器改分配地址后「原可停用
+    /// 路由变成本段网段」的残留,若仍按清单过滤,GUI 锁定开启而数据面
+    /// 实际停用,口径分裂。sink 的 on_net_config 与 set 端点的即时重放共用本口径
+    pub fn effective_routes(&self, routes: &[ManagedRoute], assigned: &[IpNet]) -> Vec<ManagedRoute> {
         if !self.allow_managed { return Vec::new(); }
         routes.iter().filter(|r| {
             if !self.allow_global && is_global_net(&r.target) { return false; }
             if !self.allow_default && r.target.prefix == 0 { return false; }
-            !self.route_is_disabled(r)
+            is_own_subnet(&r.target, assigned) || !self.route_is_disabled(r)
         }).cloned().collect()
     }
 
@@ -321,7 +324,7 @@ mod official_filter_tests {
     fn allow_default_off_keeps_non_default_routes() {
         let n = nl(true, true, false);
         let got = n.effective_routes(&[route("0.0.0.0/0", None), route("::/0", Some("fd00::1")),
-                                       route("10.0.0.0/24", Some("10.0.0.1"))]);
+                                       route("10.0.0.0/24", Some("10.0.0.1"))], &[]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].target, ipnet("10.0.0.0/24"));
     }
@@ -329,7 +332,7 @@ mod official_filter_tests {
     #[test]
     fn allow_global_off_filters_global_space() {
         let n = nl(true, false, true);
-        let got = n.effective_routes(&[route("8.8.8.0/24", Some("10.0.0.1")), route("10.0.0.0/24", None)]);
+        let got = n.effective_routes(&[route("8.8.8.0/24", Some("10.0.0.1")), route("10.0.0.0/24", None)], &[]);
         assert_eq!(got.len(), 1);
         let addrs = n.effective_assigned(&[ipnet("10.0.0.5/24"), ipnet("8.8.8.8/32")]);
         assert_eq!(addrs, vec![ipnet("10.0.0.5/24")]);
@@ -338,7 +341,7 @@ mod official_filter_tests {
     #[test]
     fn allow_managed_off_clears_both() {
         let n = nl(false, true, true);
-        assert!(n.effective_routes(&[route("10.0.0.0/24", None)]).is_empty());
+        assert!(n.effective_routes(&[route("10.0.0.0/24", None)], &[]).is_empty());
         assert!(n.effective_assigned(&[ipnet("10.0.0.5/24")]).is_empty());
     }
 
@@ -370,7 +373,7 @@ mod official_filter_tests {
         let got = n.effective_routes(&[route("172.16.1.0/24", Some("10.0.0.1")),
                                        route("172.16.1.0/24", None),
                                        route("10.9.3.4/16", None),
-                                       route("10.0.0.0/24", None)]);
+                                       route("10.0.0.0/24", None)], &[]);
         assert_eq!(got.len(), 2);   // 直连 172.16.1.0/24 与 10.0.0.0/24 留存
     }
 }

@@ -19,7 +19,7 @@ use planet_port_api::types::{NetworkEntry, RouteLine};
 use serde_json::{json, Value};
 use zt_core::{NetConfig, NetStatus};
 
-use crate::registry::{is_own_subnet, DisabledRoute, NetDetached, NetLocal, RegistryEntry};
+use crate::registry::{is_own_subnet, parse_cidr, DisabledRoute, NetDetached, NetLocal, RegistryEntry};
 use crate::runtime;
 use crate::state::{err, runtime_of, AppState, PlanetRuntime};
 use crate::world;
@@ -1017,6 +1017,11 @@ pub async fn net_set(
         }
         nl.custom_dns = out;
     }
+    // netcfg 快照:停用清单的本段网段校验与下方路由面即时重放共用
+    let cfg = rt
+        .networks()
+        .into_iter()
+        .find(|c| c.nwid == nwid_u);
     // 按条停用清单(全量替换):每条 {target:"a.b.c.d/p", via:"ip"|null}。
     // 入口即规范化(解析回写)——registry 存稳定形态,匹配侧纯字符串比较
     if let Some(v) = body.get("routesDisabled") {
@@ -1078,6 +1083,21 @@ pub async fn net_set(
             };
             out.push(DisabledRoute { target, via });
         }
+        // 本段网段不可停用(停用即切断网络本段):GUI 开关锁定开启,此处
+        // 入口拒绝 CLI/脚本绕过;effective_routes 另有生效面兜底
+        if let Some(c) = &cfg {
+            if let Some(hit) = out
+                .iter()
+                .find(|d| parse_cidr(&d.target).map(|t| is_own_subnet(&t, &c.assigned)).unwrap_or(false))
+            {
+                return Err(err(
+                    StatusCode::BAD_REQUEST,
+                    "ownSubnetRouteLocked",
+                    &format!("routesDisabled entry \"{}\" is the network's own subnet and cannot be disabled", hit.target),
+                    None,
+                ));
+            }
+        }
         nl.routes_disabled = out;
     }
     // 别名:字符串 trim 后空串 = 清除(None);显示优先于控制器名/缓存名
@@ -1113,10 +1133,6 @@ pub async fn net_set(
         "set",
         &format!("network {nwid} settings updated"),
     );
-    let cfg = rt
-        .networks()
-        .into_iter()
-        .find(|c| c.nwid == nwid_u);
     // 路由面即时生效:set 改变了过滤条件,以最新 netcfg 重算生效集合并
     // 直接重放设备面(apply 差分幂等:该装的补、该撤的删)。顺带消除
     // allowDefault 等设置变更「等下一轮 ConfigUpdate」的一期限制。快照/
@@ -1128,7 +1144,7 @@ pub async fn net_set(
             .any(|k| body.get(*k).is_some())
         {
             let mut eff = c.clone();
-            eff.routes = nl.effective_routes(&c.routes);
+            eff.routes = nl.effective_routes(&c.routes, &c.assigned);
             eff.assigned = nl.effective_assigned(&c.assigned);
             let plane = Arc::clone(&rt.plane);
             let frame_tx = Arc::clone(&rt.frame_tx);
