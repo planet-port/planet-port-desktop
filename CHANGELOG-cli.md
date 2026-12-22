@@ -2,6 +2,11 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 cli 侧用户可感知变更。
 
+## planet-port/v0.10.0（2026-12-23）
+### 新增
+
+- **cli：**install 新增 --no-downgrade 跳过降级
+
 ## planet-port/v0.9.2（2026-12-11）
 ### 修复
 
