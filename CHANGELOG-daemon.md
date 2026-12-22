@@ -2,6 +2,12 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 daemon 侧用户可感知变更。
 
+## planet-portd/v0.9.1（2026-12-23）
+### 修复
+
+- **install：**homebrew tap 公式推送增加版本回退守卫
+- **daemon：**网络自身网段的托管路由禁止停用
+
 ## planet-portd/v0.9.0（2026-12-11）
 ### 修复
 
