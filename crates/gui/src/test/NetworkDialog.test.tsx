@@ -132,14 +132,16 @@ describe('NetworkDialog 网络详情', () => {
     expect(screen.getByRole('switch', { name: '允许公网段地址与路由' })).toBeDisabled();
   });
 
-  it('本段网段路由行(ownSubnet)不渲染启停开关,其余路由行有开关', async () => {
+  it('本段网段路由行(ownSubnet)开关锁定开启且禁用,其余路由行有开关', async () => {
     renderDialog();
     await screen.findByText(/10\.121\.0\.0\/16/);
-    // 全弹层仅 1 个路由启停开关:本段网段行无开关(停用即切断网络本段)
-    const switches = screen.getAllByRole('switch').filter(el =>
-      el.getAttribute('aria-label')?.includes('10.121.0.0/16') || el.getAttribute('aria-label')?.includes('192.168.0.0/24'));
-    expect(switches).toHaveLength(1);
-    expect(switches[0].getAttribute('aria-label')).toContain('192.168.0.0/24');
+    // 本段网段行:开关显示开启、禁用,点击不发请求(停用即切断网络本段)
+    const locked = screen.getByRole('switch', { name: '网络自身网段，不可停用（停用即切断本段）' });
+    expect(locked).toBeDisabled();
+    expect(locked).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(locked);
+    expect(invokeMock).not.toHaveBeenCalledWith('set_network', expect.anything());
+    expect(screen.getByRole('switch', { name: /192\.168\.0\.0\/24/ })).toBeEnabled();
   });
 
   it('路由停用后 target 置灰 muted 并提交 routesDisabled', async () => {

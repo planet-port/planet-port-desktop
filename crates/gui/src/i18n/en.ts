@@ -132,6 +132,7 @@ export default {
     addrLabel: 'Address {{index}}', routeLabel: 'Route {{index}}',
     routeToggleHint: 'Click to toggle target/via', directRoute: 'Direct route',
     routeDisableHint: 'Disabling stops installing "{{target}}" into the system route table',
+    ownRouteLocked: 'Network\'s own subnet, cannot be disabled',
     dnsFooter: 'DNS changes apply immediately', dnsPending: 'Pending from network', copyIps: 'Click to copy IPs',
     deleteNetwork: 'Delete Network',
     deleteConfirm: 'Delete network {{id}}? This removes all local records (config included) permanently.',

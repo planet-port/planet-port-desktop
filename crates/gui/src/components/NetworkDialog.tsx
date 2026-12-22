@@ -39,7 +39,8 @@ function formatMac(mac: string): string {
 /// 网络详情(布局同 iOS NetworkDetailView,全部即时生效无保存按钮):
 /// 基础信息行(ID 行点击复制+二维码入口/MAC 可复制) + 分配地址逐行可复制
 /// (IPv4 优先排序,2026-11-24 口径) +
-/// 托管路由(target↔via 点击切换,直连不可切;ownSubnet 行无启停开关) +
+/// 托管路由(target↔via 点击切换,直连不可切;ownSubnet 行开关锁定开启
+/// 且禁用) +
 /// DNS(模式即点即生效,custom 槽失焦且合法时自动应用,network 模式只读
 /// 展示下发服务器) + 官方三设置开关(managed 关闭时其余置灰) +
 /// 居中红字删除(=remove 彻底删除,断开保留配置走卡片开关)。广播/桥接两行不做(daemon NetworkEntry 未暴露)
@@ -102,13 +103,16 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
     });
   };
   /// 每条路由启停(即时生效):routesDisabled 全量替换——以本地停用态为
-  /// 基准翻转目标行,乐观翻转 + 失败回滚(与 routeVia 即时通道同级)
+  /// 基准翻转目标行,乐观翻转 + 失败回滚(与 routeVia 即时通道同级)。
+  /// 本段网段行开关禁用,原件不触发点击,守卫兜底;rest 剔除本段网段行——
+  /// 历史遗留的停用条目若原样回传会撞上 daemon 的 400,连其他路由也切不动
   const toggleRouteEnabled = (i: number, next: boolean) => {
     if (disconnected) return;
     const r = row.managedRoutes[i];
+    if (r.ownSubnet) return;
     const entry = { target: r.target, via: r.via };
     const rest = row.managedRoutes
-      .filter((x, j) => j !== i && disabledRoutes.has(routeKey(x)))
+      .filter((x, j) => j !== i && !x.ownSubnet && disabledRoutes.has(routeKey(x)))
       .map(x => ({ target: x.target, via: x.via }));
     const prev = disabledRoutes;
     setDisabledRoutes(cur => {
@@ -229,9 +233,9 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
             <div className="kv"><span>{t('networks.routeLabel', { index: 1 })}</span><span className="mono">-</span></div>
           ) : (
             row.managedRoutes.map((r, i) => {
-              const off = disabledRoutes.has(routeKey(r));
-              // 本段网段(daemon ownSubnet 判定)不提供开关:停用它即切断
-              // 网络本段(旧「首条下标」启发式由服务端语义判定替代)
+              // 本段网段锁定开启(daemon ownSubnet 判定):停用它即切断网络本段。
+              // 历史遗留的停用态不反映在视觉上(daemon 生效面同样豁免)
+              const off = !r.ownSubnet && disabledRoutes.has(routeKey(r));
               return (
               <div className="kv" key={`${r.target}/${r.via ?? ''}/${i}`}>
                 <span>{t('networks.routeLabel', { index: i + 1 })}</span>
@@ -244,7 +248,12 @@ export default function NetworkDialog({ row, onClose, onDone }: { row: NetworkEn
                   >
                     {expandedRoutes.has(i) && r.via ? `via ${r.via}` : r.target}
                   </button>
-                  {!r.ownSubnet && (
+                  {r.ownSubnet ? (
+                    // 禁用态 button 在 WebKit 下不触发 title,外包 span 承载提示
+                    <span className="inline-flex" title={t('networks.ownRouteLocked')}>
+                      <Switch checked disabled aria-label={t('networks.ownRouteLocked')} />
+                    </span>
+                  ) : (
                     <Switch
                       checked={!off}
                       onCheckedChange={(next: boolean) => toggleRouteEnabled(i, next)}

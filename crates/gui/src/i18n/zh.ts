@@ -135,6 +135,7 @@ export default {
     addrLabel: '地址 {{index}}', routeLabel: '路由 {{index}}',
     routeToggleHint: '点击在 target/via 间切换', directRoute: '直连路由',
     routeDisableHint: '停用后「{{target}}」不再装入系统路由表',
+    ownRouteLocked: '网络自身网段，不可停用（停用即切断本段）',
     dnsFooter: 'DNS 修改立即生效', dnsPending: '等待网络下发', copyIps: '点击复制 IP',
     deleteNetwork: '删除网络',
     deleteConfirm: '删除网络 {{id}}？将彻底删除本地记录（含配置），不再显示。',
