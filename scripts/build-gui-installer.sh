@@ -74,6 +74,13 @@ await_latest_release() { # $1=tag前缀(如 planet-portd/v) $2=allow_prerelease(
   done
 }
 
+# 解 zip:Windows runner 的 Git Bash 没有 unzip,退到系统自带 bsdtar
+# (System32\tar.exe 原生支持 zip;Git Bash 自带的 GNU tar 不支持,须写全路径)
+extract_zip() { # $1=zip $2=dest
+  if command -v unzip >/dev/null 2>&1; then unzip -oq "$1" -d "$2"
+  else /c/Windows/System32/tar.exe -xf "$1" -C "$2"; fi
+}
+
 fetch_assets() { # $1=tag $2=triple $3=bin名(无扩展) → 解出二进制到 $RES。
   # find 定位不依赖归档内部布局(顶层目录有无均可)
   gh release download "$1" --repo "$REPO" \
@@ -85,7 +92,7 @@ fetch_assets() { # $1=tag $2=triple $3=bin名(无扩展) → 解出二进制到 
     [ -e "$archive" ] || continue
     case "$archive" in
       *.tar.xz) tar -xJf "$archive" -C "$RES.dl" ;;
-      *.zip) unzip -oq "$archive" -d "$RES.dl" ;;
+      *.zip) extract_zip "$archive" "$RES.dl" ;;
     esac
   done
   local bin
@@ -156,12 +163,13 @@ else
 fi
 printf '{"daemon":"%s","cli":"%s","target":"%s"}\n' "$DAEMON_VER" "$CLI_VER" "$TRIPLE" > "$RES/manifest.json"
 
-# 3. GUI 构建:按平台选 bundle 目标——win → nsis,linux → deb,rpm,mac → dmg。
-#    tauri 2 以 CLI 调用目录(crates/gui)为 beforeBuildCommand 的 cwd
+# 3. GUI 构建:按平台选 bundle 目标——win → nsis,linux → deb,rpm,mac → app+dmg。
+#    mac 必须显式带 app:仅打 dmg 时 tauri 收尾会清理中间 .app,下方 pkgbuild
+#    就没有 payload 可用。tauri 2 以 CLI 调用目录(crates/gui)为 beforeBuildCommand 的 cwd
 case "$TRIPLE" in
   *windows*) BUNDLES=nsis ;;
   *linux*)   BUNDLES=deb,rpm ;;
-  *)         BUNDLES=dmg ;;
+  *)         BUNDLES=app,dmg ;;
 esac
 cd "$GUI"
 pnpm install --frozen-lockfile
