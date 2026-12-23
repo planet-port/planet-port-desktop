@@ -2,6 +2,11 @@
 
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。仅记录 gui 侧用户可感知变更。
 
+## planet-port-gui/v0.10.1（2026-12-23）
+### 修复
+
+- **gui：**安装包组包脚本修复 Windows 解压与 macOS .app 清理问题
+
 ## planet-port-gui/v0.10.0（2026-12-23）
 ### 修复
 
